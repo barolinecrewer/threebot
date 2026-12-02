@@ -26,7 +26,7 @@ export const SubagentRow = memo(function SubagentRow({ bot, parentThreadId, item
   const parent = threadIdentity(bot, parentThreadId, threads);
   const identity = target?.kind === "local" && threads[target.threadId]
     ? threadIdentity(bot, target.threadId, threads)
-    : { shape: variantShape(parent.shape, target ? target.kind === "remote" ? `${target.environmentId}:${target.threadId}` : target.threadId : item.subagentId || item.id), color: parent.color };
+    : { ...parent, shape: variantShape(parent.shape, target ? target.kind === "remote" ? `${target.environmentId}:${target.threadId}` : target.threadId : item.subagentId || item.id) };
   const subagentId = typeof item.subagentId === "string" ? item.subagentId : update?.id;
   const stopTarget = typeof agent.runId === "string" && subagentId ? { runId: agent.runId, subagentId } : null;
   const cancellable = !archived && ["pending", "running", "waiting"].includes(status) && stopTarget !== null;
