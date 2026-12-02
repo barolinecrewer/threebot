@@ -53,7 +53,7 @@ export const MentionMenu = memo(function MentionMenu({
                 active && "bg-hover"
               )}
             >
-              <Avatar shape={bot.shape} color={bot.color} picture={bot.avatarImage} size={22} />
+              <Avatar shape={bot.shape} color={bot.color} picture={bot.avatarImage} petdex={bot.avatarPetdex} size={22} />
               <div className="flex min-w-0 flex-1 items-baseline gap-2">
                 <span className="truncate font-medium">{bot.name}</span>
                 {bot.label && <span className="truncate text-[12px] text-muted">{bot.label}</span>}

@@ -60,6 +60,8 @@ beforeEach(() => {
   requests = [];
   settings = { userName: "Person", theme: "system", accent: "bot", timezone: "", autoReview: true, rules: { alwaysAsk: ["Ask before buying"], allowWithoutAsking: [] }, sections: [], defaultModel: null };
   handleRequest = async (url, init) => {
+    if (url === "https://petdex.dev/api/manifest") return Response.json({ pets: [{ slug: "boba", displayName: "Boba", submittedBy: "Petdex", spritesheetUrl: "https://assets.petdex.dev/pets/boba/sprite.webp", spriteVersionNumber: 1 }] });
+    if (url === "https://assets.petdex.dev/pets/boba/sprite.webp") return new Response("unavailable", { status: 503 });
     if (url === "/api/settings") { if (init.method === "PUT") settings = { ...settings, ...JSON.parse(init.body) }; return Response.json(settings); }
     if (url === "/api/executor") return Response.json({ configured: false });
     if (url === "/api/vault") return Response.json({ items: [] });
@@ -586,6 +588,17 @@ test("profile avatar choices stay local until Done, while Cancel and Escape disc
   assert.equal(requests.length, 0); assert.equal(useApp.getState().bots.example.color, "teal");
   await click(labeled("Back")); assert.equal(closes, 1); assert.equal(requests.length, 0);
   await key(labeled("blue"), "Escape"); assert.equal(closes, 2); assert.equal(requests.length, 0);
+});
+
+test("a Petdex sprite failure keeps the gallery available for another choice", async () => {
+  await render(h(AvatarEditorDialog, { initial: { shape: "ball", color: "teal" }, onSave: async () => {}, onClose() {} }));
+  await click(button("Petdex"));
+  await act(async () => new Promise(resolve => setTimeout(resolve, 0)));
+  assert.ok(button("Boba"));
+  await click(button("Boba"));
+  await act(async () => new Promise(resolve => setTimeout(resolve, 0)));
+  assert.match(document.body.textContent, /gallery is still available/);
+  assert.ok(button("Boba"));
 });
 
 test("profile avatar Done publishes the confirmed choice and keeps failures retryable", async () => {
