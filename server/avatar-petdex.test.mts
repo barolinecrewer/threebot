@@ -1,12 +1,35 @@
 import assert from "node:assert/strict";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { test } from "node:test";
+import sharp from "sharp";
 import { avatarPetdexPatch } from "./avatar-petdex.mts";
+import { readAvatarImage } from "./avatar-images.mts";
 
-test("Petdex avatar patches accept slugs and clearing but reject URLs and malformed values", () => {
-  assert.deepEqual(avatarPetdexPatch({ name: "bot" }), { name: "bot" });
-  assert.deepEqual(avatarPetdexPatch({ avatarPetdex: "boba-2" }), { avatarPetdex: "boba-2" });
-  assert.deepEqual(avatarPetdexPatch({ avatarPetdex: null }), { avatarPetdex: null });
-  for (const value of ["https://assets.petdex.dev/pet.webp", "../boba", "Boba", "", 2, {}]) {
-    assert.throws(() => avatarPetdexPatch({ avatarPetdex: value }), (error: { status?: number }) => error.status === 400);
+const sheet = (width = 768, height = 672, type: "png" | "webp" = "png") => sharp({ create: { width, height, channels: 4, background: "#ff1234" } })[type]().toBuffer()
+  .then(bytes => `data:image/${type};base64,${bytes.toString("base64")}`);
+const rejected = (error: { status?: number }) => error.status === 400;
+
+test("a Petdex avatar is the saved sheet: stored, kept on resend, cleared with null and never a URL or slug", async t => {
+  const workspaceRoot = await mkdtemp(path.join(tmpdir(), "bot-petdex-"));
+  t.after(() => rm(workspaceRoot, { recursive: true, force: true }));
+  const bot: { workspaceRoot: string; slug: string; avatarPetdex?: unknown } = { workspaceRoot, slug: "boba-bot" };
+
+  assert.deepEqual(await avatarPetdexPatch(bot, { name: "bot" }), { name: "bot" });
+  for (const value of ["boba", "https://assets.petdex.dev/pet.webp", "/api/bots/other/avatar/" + "a".repeat(64) + ".png", "", 2, {}, await sheet(768, 96), await sheet(1536, 2288), "data:image/png;base64," + Buffer.from("<svg/>").toString("base64")]) {
+    await assert.rejects(avatarPetdexPatch(bot, { avatarPetdex: value }), rejected);
   }
+
+  // Save, then reload: the Bot keeps a reference that reads back as the same static sheet.
+  const saved = (await avatarPetdexPatch(bot, { avatarPetdex: await sheet(768, 672, "webp") })).avatarPetdex as string;
+  assert.match(saved, /^\/api\/bots\/boba-bot\/avatar\/[a-f0-9]{64}\.png$/);
+  const meta = await sharp(await readAvatarImage(bot, saved)).metadata();
+  assert.deepEqual([meta.format, meta.width, meta.height], ["png", 768, 672]);
+  bot.avatarPetdex = saved;
+  assert.deepEqual(await avatarPetdexPatch(bot, { avatarPetdex: saved }), { avatarPetdex: saved }, "a resend of what it already has stays as it is");
+  await assert.rejects(avatarPetdexPatch({ workspaceRoot, slug: "other" }, { avatarPetdex: saved }), rejected);
+
+  // Clear, then reload.
+  assert.deepEqual(await avatarPetdexPatch(bot, { avatarPetdex: null }), { avatarPetdex: null });
 });

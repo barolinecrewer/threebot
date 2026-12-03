@@ -1,3 +1,5 @@
+import { PETDEX_SHEET_ROWS } from "../../../shared/petdex-sheet.mts";
+
 export type PetdexPet = {
   slug: string;
   displayName: string;
@@ -25,7 +27,16 @@ export function petdexManifest() {
   return manifest;
 }
 
-export function petdexRows(version: number) { return version >= 2 ? 11 : 9; }
+/** Rows in a live sheet. Petdex labels sheets 1 or 2 but not reliably, so read the pixels: 192 × 208 frames, 8 across, 9 or 11 down. */
+export function petdexRows(width: number, height: number): number {
+  if (width % 8 || (height * 96) % (width * 13)) throw Error("Unknown Petdex sheet layout");
+  const rows = (height * 96) / (width * 13);
+  if (rows !== 9 && rows !== 11) throw Error("Unknown Petdex sheet layout");
+  return rows;
+}
+
+/** Which row of the saved sheet (see shared/petdex-sheet.mts) plays for a state. */
+export const petdexSheetRow = (state: string) => PETDEX_SHEET_ROWS.indexOf(petdexStateRow(state));
 
 /** Rows in Petdex's stable 8x9 activity atlas, selected for Threebot avatar states. */
 export function petdexStateRow(state: string): number {

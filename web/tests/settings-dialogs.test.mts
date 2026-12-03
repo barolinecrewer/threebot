@@ -42,6 +42,7 @@ const bundle = await buildOnce({
       export { createCharacter } from ${JSON.stringify(`${src}lib/character.ts`)};
       export { AvatarPlayer } from ${JSON.stringify(`${src}components/avatarPlayer.ts`)};
       export { AvatarDialog } from ${JSON.stringify(`${src}components/Details.tsx`)};
+      export { Avatar } from ${JSON.stringify(`${src}components/Avatar.tsx`)};
       export { Modal } from ${JSON.stringify(`${src}components/ui.tsx`)};
       export { keepFullscreen } from ${JSON.stringify(`${src}lib/fullscreen.ts`)};
       export { useApp } from ${JSON.stringify(`${src}store.ts`)};` : undefined,
@@ -53,15 +54,16 @@ assert.ok(entry);
 const testDir = await mkdtemp(join(tmpdir(), "bot-settings-tests-"));
 const testEntry = join(testDir, "components.mjs");
 await writeFile(testEntry, entry.code);
-const { parseVaultCsv, parseCsv, createElement: h, act, useState, createRoot, SettingsDialog, SkillsDialog, t3, AvatarPicker, NewBotDialog, RenameBotDialog, AvatarEditorDialog, AvatarDialog, Modal, useApp, createCharacter, AvatarPlayer, Sidebar, keepFullscreen } = await import(pathToFileURL(testEntry).href);
+const { parseVaultCsv, parseCsv, createElement: h, act, useState, createRoot, SettingsDialog, SkillsDialog, t3, AvatarPicker, NewBotDialog, RenameBotDialog, AvatarEditorDialog, AvatarDialog, Avatar, Modal, useApp, createCharacter, AvatarPlayer, Sidebar, keepFullscreen } = await import(pathToFileURL(testEntry).href);
 after(async () => { for (const channel of channels) { channel.port1.close(); channel.port2.close(); } await window.happyDOM.close(); await rm(testDir, { recursive: true }); });
 let root, host, requests, settings, handleRequest;
 beforeEach(() => {
   requests = [];
   settings = { userName: "Person", theme: "system", accent: "bot", timezone: "", autoReview: true, rules: { alwaysAsk: ["Ask before buying"], allowWithoutAsking: [] }, sections: [], defaultModel: null };
   handleRequest = async (url, init) => {
-    if (url === "https://petdex.dev/api/manifest") return Response.json({ pets: [{ slug: "boba", displayName: "Boba", submittedBy: "Petdex", spritesheetUrl: "https://assets.petdex.dev/pets/boba/sprite.webp", spriteVersionNumber: 1 }] });
+    if (url === "https://petdex.dev/api/manifest") return Response.json({ pets: [{ slug: "boba", displayName: "Boba", submittedBy: "Petdex", spritesheetUrl: "https://assets.petdex.dev/pets/boba/sprite.webp", spriteVersionNumber: 1 }, { slug: "nukey", displayName: "Nukey", submittedBy: "Petdex", spritesheetUrl: "https://assets.petdex.dev/pets/nukey/sprite.webp", spriteVersionNumber: 1 }] });
     if (url === "https://assets.petdex.dev/pets/boba/sprite.webp") return new Response("unavailable", { status: 503 });
+    if (url === "https://assets.petdex.dev/pets/nukey/sprite.webp") return new Response("sheet");
     if (url === "/api/settings") { if (init.method === "PUT") settings = { ...settings, ...JSON.parse(init.body) }; return Response.json(settings); }
     if (url === "/api/executor") return Response.json({ configured: false });
     if (url === "/api/vault") return Response.json({ items: [] });
@@ -599,6 +601,61 @@ test("a Petdex sprite failure keeps the gallery available for another choice", a
   await act(async () => new Promise(resolve => setTimeout(resolve, 0)));
   assert.match(document.body.textContent, /gallery is still available/);
   assert.ok(button("Boba"));
+});
+
+// Live Petdex sheets are labelled version 1 but are 1536 × 2288 with 11 rows. happy-dom has no canvas or image decoder, so stand in for both.
+const petdexSheet = { width: 1536, height: 2288, close() {} };
+const stubSheet = (bitmap = petdexSheet) => {
+  globalThis.createImageBitmap = async () => bitmap;
+  (window.HTMLCanvasElement.prototype as any).getContext = () => ({ drawImage() {} });
+  window.HTMLCanvasElement.prototype.toDataURL = function () { return `data:image/png;base64,${this.width}x${this.height}`; };
+};
+const openPetdex = async (onSave) => {
+  await render(h(AvatarEditorDialog, { initial: { shape: "ball", color: "teal" }, onSave, onClose() {} }));
+  await click(button("Petdex")); await act(async () => new Promise(resolve => setTimeout(resolve, 0)));
+};
+
+test("Petdex loads Boba and Nukey from the sheet's real 11-row layout", async () => {
+  stubSheet(); const saved = [];
+  await openPetdex(async draft => { saved.push(draft); });
+  handleRequest = (inner => async (url, init) => url.includes("boba") ? new Response("sheet") : inner(url, init))(handleRequest);
+  for (const name of ["Boba", "Nukey"]) {
+    await click(button(name)); await act(async () => new Promise(resolve => setTimeout(resolve, 0)));
+    assert.doesNotMatch(document.body.textContent, /gallery is still available/, `${name} loads`);
+  }
+  await click(button("Done"));
+  assert.equal(saved.length, 1); assert.equal(saved[0].avatarPetdex.startsWith("data:image/png"), true);
+});
+
+test("a Petdex pet that finishes loading after leaving the tab doesn't change the avatar", async () => {
+  stubSheet(); const saved = []; let release;
+  await openPetdex(async draft => { saved.push(draft); });
+  handleRequest = (inner => async (url, init) => url.includes("nukey") ? new Promise(resolve => { release = () => resolve(new Response("sheet")); }) : inner(url, init))(handleRequest);
+  await click(button("Nukey"));
+  await click([...document.querySelectorAll('[role="tab"]')].find(tab => tab.textContent.startsWith("Bot"))); await click(button("Reset to default"));
+  await act(async () => { release(); await new Promise(resolve => setTimeout(resolve, 0)); });
+  await click(button("Done"));
+  assert.equal(saved.length, 1, "the reset is what gets saved");
+  assert.equal(saved[0].avatarPetdex, null, "not the pet that arrived late"); assert.equal(saved[0].avatarImage, null);
+});
+
+test("a saved Petdex still stays visible while its animation is unavailable", async () => {
+  const still = "/api/bots/example/avatar/" + "a".repeat(64) + ".png", sheet = "/api/bots/example/avatar/" + "b".repeat(64) + ".png";
+  await render(h(Avatar, { shape: "sphere", color: "teal", picture: still, petdex: sheet, size: 64 }));
+  const loader = () => document.querySelector(`img[src="${sheet}"]`), shown = () => document.querySelector(`img[src="${still}"]`);
+  assert.ok(shown() && !document.querySelector(".petdex-sprites"), "the still shows while the sheet loads");
+  await act(async () => loader().dispatchEvent(new window.Event("error")));
+  assert.ok(shown() && !document.querySelector(".petdex-sprites"), "and stays when it fails, not a blank circle");
+  await act(async () => loader().dispatchEvent(new window.Event("load")));
+  assert.ok(document.querySelector(".petdex-sprites") && !shown(), "the animation replaces it once the sheet is there");
+});
+
+test("an older Petdex save keeps its still and a saved Petdex never asks Petdex for anything", async () => {
+  const still = "/api/bots/example/avatar/" + "a".repeat(64) + ".png";
+  await render(h(Avatar, { shape: "sphere", color: "teal", picture: still, petdex: "boba", size: 64 }));
+  await act(async () => new Promise(resolve => setTimeout(resolve, 0)));
+  assert.ok(document.querySelector(`img[src="${still}"]`)); assert.equal(document.querySelector(".petdex-sprites"), null);
+  assert.deepEqual(requests.filter(request => String(request.url).includes("petdex.dev")), []);
 });
 
 test("profile avatar Done publishes the confirmed choice and keeps failures retryable", async () => {

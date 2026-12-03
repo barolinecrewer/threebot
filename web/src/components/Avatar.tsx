@@ -69,7 +69,7 @@ export function Avatar({
 
   return (
     <span className={clsx("relative inline-block shrink-0", className)} style={{ width: size, height: size }} data-avatar-state={state}>
-      {petdex ? <PetdexAvatar slug={petdex} picture={picture} state={state} size={size} still={still} /> : picture ? <img src={picture} width={size} height={size} alt="" className="size-full rounded-full object-cover" /> : object ? <ObjectAvatar key={object.id} definition={object} color={color} size={size} state={state} material={material} still={still} /> : <svg ref={svg} width={size} height={size} className="overflow-visible" aria-hidden="true" />}
+      {petdex ? <PetdexAvatar sheet={petdex} picture={picture} state={state} size={size} still={still} /> : picture ? <img src={picture} width={size} height={size} alt="" className="size-full rounded-full object-cover" /> : object ? <ObjectAvatar key={object.id} definition={object} color={color} size={size} state={state} material={material} still={still} /> : <svg ref={svg} width={size} height={size} className="overflow-visible" aria-hidden="true" />}
       {role && (
         <span
           role="img"
