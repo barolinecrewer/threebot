@@ -1248,3 +1248,24 @@ test('chats can give permissions: the gateway keeps the block in each provider\'
     assert.equal((await readFile(claude, 'utf8')).split('threebot:chat-permissions end').length, 2);
   } finally { await fixture.close(); }
 });
+
+test('a Petdex avatar survives saving and reloading, and clearing removes it and its still', { timeout: 30000 }, async () => {
+  const fixture = await createFixture();
+  try {
+    const sharp = createRequire(new URL('../server/package.json', import.meta.url))('sharp');
+    const image = async (width: number, height: number) => `data:image/png;base64,${(await sharp({ create: { width, height, channels: 4, background: '#33aa77' } }).png().toBuffer()).toString('base64')}`;
+    const bot = (await fixture.request('/api/bots')).body.bots[0].slug;
+    const saved = (await fixture.request(`/api/bots/${bot}`, 'PUT', { avatarImage: await image(256, 256), avatarPetdex: await image(768, 672) })).body;
+    for (const key of ['avatarImage', 'avatarPetdex']) assert.match(saved[key], new RegExp(`^/api/bots/${bot}/avatar/[a-f0-9]{64}\\.png$`));
+    const reloaded = (await fixture.request('/api/bots')).body.bots.find((b: Json) => b.slug === bot);
+    assert.deepEqual([reloaded.avatarImage, reloaded.avatarPetdex], [saved.avatarImage, saved.avatarPetdex]);
+    const sheet = await fetch(fixture.url + saved.avatarPetdex);
+    assert.equal(sheet.status, 200); assert.equal(sheet.headers.get('content-type'), 'image/png');
+    assert.equal((await sharp(Buffer.from(await sheet.arrayBuffer())).metadata()).width, 768);
+    assert.equal((await fixture.request(`/api/bots/${bot}`, 'PUT', { avatarPetdex: 'boba' })).status, 400, 'a catalog slug is not a saved pet');
+    assert.equal((await fixture.request(`/api/bots/${bot}`, 'PUT', { avatarPetdex: await image(768, 96) })).status, 400, 'nor is a sheet of another layout');
+    await fixture.request(`/api/bots/${bot}`, 'PUT', { avatarImage: null, avatarPetdex: null });
+    const cleared = (await fixture.request('/api/bots')).body.bots.find((b: Json) => b.slug === bot);
+    assert.deepEqual([cleared.avatarImage, cleared.avatarPetdex], [null, null]);
+  } finally { await fixture.close(); }
+});
