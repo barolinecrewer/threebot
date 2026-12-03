@@ -3,7 +3,7 @@ import { PETDEX_SHEET_ROWS } from "../../../shared/petdex-sheet.mts";
 export type PetdexPet = {
   slug: string;
   displayName: string;
-  submittedBy: string;
+  submittedBy?: string | null;
   spritesheetUrl: string;
 };
 
@@ -21,7 +21,7 @@ export function petdexManifest() {
         if (!pet || typeof pet !== "object") return false;
         const item = pet as Partial<PetdexPet>;
         return typeof item.slug === "string" && /^[a-z0-9][a-z0-9-]{0,63}$/.test(item.slug)
-          && typeof item.displayName === "string" && typeof item.submittedBy === "string"
+          && typeof item.displayName === "string"
           && typeof item.spritesheetUrl === "string" && item.spritesheetUrl.startsWith("https://assets.petdex.dev/");
       });
     }).catch(error => { manifest = null; throw error; });

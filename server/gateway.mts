@@ -994,6 +994,7 @@ async function createBot(input: NewBot) {
   await getSettings();
   const picture = input.avatarImage == null ? null : await decodeAvatarImage(input.avatarImage);
   const petdex = input.avatarPetdex == null ? null : await decodePetdexSheet(input.avatarPetdex);
+  if (petdex && !picture) throw Object.assign(new Error("A Petdex pet needs its still picture"), { status: 400 });
   const slug = await freeSlug(input.name ?? "bot");
   const dir = botDir(slug);
   await fs.mkdir(path.join(dir, "memory"), { recursive: true });
@@ -1079,6 +1080,7 @@ async function adoptProject(input: AdoptRequest) {
   input = objectAvatarPatch(colorPatch(input));
   const picture = input.avatarImage == null ? null : await decodeAvatarImage(input.avatarImage);
   const petdex = input.avatarPetdex == null ? null : await decodePetdexSheet(input.avatarPetdex);
+  if (petdex && !picture) throw Object.assign(new Error("A Petdex pet needs its still picture"), { status: 400 });
   const name = typeof input.name === "string" && input.name.trim() ? input.name.trim() : (project.title ?? path.basename(dir));
   const slug = await freeSlug(name);
   const git = await gitRepo(dir);

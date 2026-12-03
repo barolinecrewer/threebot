@@ -21,7 +21,10 @@ export async function decodePetdexSheet(value: unknown) {
 }
 
 /** Clearing and keeping what the Bot already has pass through; a new sheet is checked and stored. */
-export async function avatarPetdexPatch<T extends { avatarPetdex?: unknown; [key: string]: unknown }>(bot: { workspaceRoot: string; slug: string; avatarPetdex?: unknown }, patch: T): Promise<T> {
-  if (!Object.hasOwn(patch, 'avatarPetdex') || patch.avatarPetdex === null || patch.avatarPetdex === bot.avatarPetdex) return patch;
+export async function avatarPetdexPatch<T extends { avatarPetdex?: unknown; avatarImage?: unknown; [key: string]: unknown }>(bot: { workspaceRoot: string; slug: string; avatarPetdex?: unknown; avatarImage?: unknown }, patch: T): Promise<T> {
+  // A new still without a new sheet means the pet is gone, or the animation would disagree with the picture.
+  if (!Object.hasOwn(patch, 'avatarPetdex')) return Object.hasOwn(patch, 'avatarImage') && patch.avatarImage !== bot.avatarImage && bot.avatarPetdex ? { ...patch, avatarPetdex: null } : patch;
+  if (patch.avatarPetdex === null || patch.avatarPetdex === bot.avatarPetdex) return patch;
+  if (typeof patch.avatarImage !== 'string') throw fail('A Petdex pet needs its still picture');
   return { ...patch, avatarPetdex: await storeAvatarImage(bot, await decodePetdexSheet(patch.avatarPetdex)) };
 }
