@@ -4,7 +4,7 @@
 // - the T3 project title and favicon follow the profile in bot.json, except for a Bot made from an
 //   existing project, whose project stays as the user named it.
 import { randomUUID } from "node:crypto";
-import { T3Client } from "./t3rpc.mts";
+import { isT3Timeout, T3Client } from "./t3rpc.mts";
 import { syncBotProject } from "./bot-avatar.mts";
 import type { Bot, BotPatch } from "./main-bot.mts";
 
@@ -21,6 +21,155 @@ export type SeedDeps = {
   log?: (message: string) => void;
   error?: (message: string) => void;
 };
+
+/**
+ * A main-thread launch reserved in bot.json before it is sent, so a retry reuses its IDs.
+ * goneSince: when T3 first said, after a failed launch, that the thread was not there.
+ */
+type MainOperation = { projectId: string; threadId: string; commandId: string; goneSince?: number };
+/** A first-brief dispatch reserved in bot.json before it is sent, so a retry reuses its ID. */
+type BriefOperation = { threadId: string; text: string; commandId: string };
+
+const isString = (value: unknown): value is string => typeof value === "string" && value.length > 0;
+const mainOperation = (value: unknown): MainOperation | null => {
+  const op = value as Partial<MainOperation> | null;
+  return op && typeof op === "object" && isString(op.projectId) && isString(op.threadId) && isString(op.commandId) ? op as MainOperation : null;
+};
+const briefOperation = (value: unknown): BriefOperation | null => {
+  const op = value as Partial<BriefOperation> | null;
+  return op && typeof op === "object" && isString(op.threadId) && isString(op.text) && isString(op.commandId) ? op as BriefOperation : null;
+};
+// T3 keeps a refusal against its command ID and replays it for every retry. Only that replay, or an ID reused on another
+// thread, proves the saved ID can never work; any other T3 error can follow a commit, so the ID is kept (T3 replays the result).
+// Both checks read the error class names (`name` or `_tag`) T3 keeps in the wire cause, never its message text.
+const causeHas = (error: unknown, names: string[]) => {
+  const seen = new Set<unknown>();
+  const has = (value: unknown): boolean => {
+    if (!value || typeof value !== "object" || seen.has(value)) return false;
+    seen.add(value);
+    const { name, _tag } = value as { name?: unknown; _tag?: unknown };
+    return names.includes(name as string) || names.includes(_tag as string) || Object.values(value).some(has);
+  };
+  return has((error as { cause?: unknown })?.cause);
+};
+const refused = (error: unknown) => causeHas(error, ["OrchestratorCommandPreviouslyRejectedError", "OrchestratorCommandIdConflictError"]);
+// T3 answers this for a thread that was never created and for one that was deleted (it hides deleted threads).
+const threadNotFound = (error: unknown) => causeHas(error, ["ProjectionStoreThreadNotFoundError"]);
+
+/**
+ * How long T3 must keep saying a reserved thread is not there before its launch is given up. A launch
+ * still running in T3 (say, after a dropped socket) shows its thread within seconds; a deleted one never does.
+ */
+export const MAIN_GONE_AFTER_MS = 60_000;
+
+/**
+ * How long the provisioner waits for any one T3 call. Generous, so a slow but healthy launch is not cut off;
+ * bounded, so one call T3 never answers cannot stall every later tick and the Bot creation that awaits one.
+ * See https://github.com/swk-tools/threebot/issues/164.
+ */
+export const T3_CALL_TIMEOUT_MS = 30_000;
+
+/** The first message a Bot's brief becomes, or null when it has none. */
+function briefText(bot: Bot): string | null {
+  const brief = isString(bot.pendingBrief) ? bot.pendingBrief : isString(bot.brief) ? bot.brief : null;
+  if (!brief) return null;
+  return (bot.createdBy ? `From ${bot.createdBy}: ` : "") + brief;
+}
+
+/** The reserved dispatch for this text on this thread, or a new one: a command ID only means "done" for the thread it ran on. */
+function briefFor(bot: Bot, threadId: string, text: string): BriefOperation {
+  const pending = briefOperation(bot.provisioningBrief);
+  return pending?.text === text && pending.threadId === threadId ? pending : { threadId, text, commandId: randomUUID() };
+}
+
+/** A Bot with a main thread still owes its brief while one is pending, or while a reserved dispatch is unconfirmed. */
+export const owesBrief = (bot: Bot) => isString(bot.pendingBrief) || (isString(bot.brief) && briefOperation(bot.provisioningBrief) !== null);
+
+/**
+ * After a launch fails with an error that can follow a commit, decides whether its saved IDs can still work.
+ * A thread T3 can read keeps them (T3 replays the launch). A thread T3 keeps reporting as not there, a minute
+ * apart, was deleted or never launched; nothing will ever replay those IDs, so the next tick reserves new ones.
+ * See https://github.com/swk-tools/threebot/issues/162.
+ */
+async function checkMainThread(c: T3Client, bot: Bot, operation: MainOperation, saveBot: SeedDeps["saveBot"], clock: () => number) {
+  try {
+    await c.call("orchestration.getThreadProjection", { threadId: operation.threadId });
+  } catch (error) {
+    // T3 stopped answering: let the tick end and reconnect rather than move on to the next Bot.
+    if (isT3Timeout(error)) throw error;
+    if (!threadNotFound(error)) return;
+    const now = clock();
+    if (!Number.isFinite(operation.goneSince)) {
+      await saveBot(bot.slug, { provisioningMain: { ...operation, goneSince: now } });
+    } else if (now - operation.goneSince! >= MAIN_GONE_AFTER_MS) {
+      await saveBot(bot.slug, { provisioningMain: null });
+      console.error(`[provisioner] ${bot.slug}: its main thread ${operation.threadId} is gone from T3 (deleted, or never launched); launching a new one`);
+    }
+    return;
+  }
+  if (operation.goneSince !== undefined) {
+    const { goneSince: _, ...live } = operation;
+    await saveBot(bot.slug, { provisioningMain: live });
+  }
+}
+
+export async function launchMain(c: T3Client, bot: Bot, settings: ProvisionerSettings, model: unknown, saveBot: SeedDeps["saveBot"], clock: () => number = Date.now) {
+  const reserved = mainOperation(bot.provisioningMain);
+  const pending = reserved?.projectId === bot.projectId ? reserved : null;
+  const operation = pending ?? { projectId: bot.projectId!, threadId: randomUUID(), commandId: randomUUID() };
+  if (!pending) await saveBot(bot.slug, { provisioningMain: operation });
+  const { threadId, commandId } = operation;
+  try {
+    await c.call("orchestration.launchThread", {
+      commandId,
+      threadId,
+      projectId: bot.projectId,
+      title: bot.name,
+      modelSelection: model ?? settings.defaultModel ?? DEFAULT_MODEL,
+      runtimeMode: settings.autoReview === false ? "full-access" : "auto",
+      interactionMode: "default",
+      workspaceStrategy: { type: "root" },
+    });
+  } catch (error) {
+    // Nothing was launched under these IDs; the next tick reserves new ones.
+    if (refused(error)) await saveBot(bot.slug, { provisioningMain: null });
+    // A timeout keeps the IDs, so the next tick replays the launch T3 may have run; asking about the thread
+    // on a socket that just stopped answering would only wait out another timeout.
+    else if (!isT3Timeout(error)) await checkMainThread(c, bot, operation, saveBot, clock).catch((checkError) => { if (isT3Timeout(checkError)) throw checkError; });
+    throw error;
+  }
+  // Reserve the brief in the same write that records the thread, so it is never left unowed.
+  const text = briefText(bot);
+  const brief = text ? briefFor(bot, threadId, text) : null;
+  await saveBot(bot.slug, { mainThreadId: threadId, provisioningMain: null, model: null, ...(brief ? { provisioningBrief: brief } : {}) });
+  console.log(`[provisioner] started main thread for ${bot.slug}`);
+  if (brief) await deliverBrief(c, { ...bot, mainThreadId: threadId, provisioningBrief: brief }, saveBot);
+}
+
+export async function deliverBrief(c: T3Client, bot: Bot, saveBot: SeedDeps["saveBot"]) {
+  const text = briefText(bot);
+  if (!text || !isString(bot.mainThreadId)) return;
+  const operation = briefFor(bot, bot.mainThreadId, text);
+  if (operation !== bot.provisioningBrief) await saveBot(bot.slug, { provisioningBrief: operation });
+  try {
+    await c.dispatch({
+      commandId: operation.commandId,
+      type: "message.dispatch",
+      threadId: bot.mainThreadId,
+      messageId: operation.commandId,
+      text,
+      attachments: [],
+      createdBy: "agent",
+      creationSource: "server",
+      dispatchMode: { type: "queue_after_active" },
+    });
+  } catch (error) {
+    // Still owed: the next tick sends it under a new ID.
+    if (refused(error)) await saveBot(bot.slug, { provisioningBrief: { ...operation, commandId: randomUUID() } });
+    throw error;
+  }
+  await saveBot(bot.slug, { brief: null, pendingBrief: null, provisioningBrief: null });
+}
 
 /**
  * Writes the standing instructions a helper Bot brought in its bot.json, before T3 starts it.
@@ -46,9 +195,9 @@ export async function seedInstructions(bot: Bot, { writeInstructions, saveBot, l
   return "written";
 }
 
-export function startProvisioner({ t3Url, token, listBots, saveBot, getSettings, writeInstructions, intervalMs = 5000 }: {
-  t3Url: string; token: string; listBots: () => Promise<Bot[]>; saveBot: (slug: string, patch: BotPatch) => Promise<unknown>;
-  getSettings: () => Promise<ProvisionerSettings>; intervalMs?: number;
+export function startProvisioner({ t3Url, token, listBots, saveBot, getSettings, writeInstructions, beforeRequest, intervalMs = 5000, callTimeoutMs = T3_CALL_TIMEOUT_MS }: {
+  t3Url: string; token: string; beforeRequest?: () => Promise<unknown>; listBots: () => Promise<Bot[]>; saveBot: (slug: string, patch: BotPatch) => Promise<unknown>;
+  getSettings: () => Promise<ProvisionerSettings>; intervalMs?: number; callTimeoutMs?: number;
   /** Writes a Bot's standing instructions into its AGENTS.md; absent in tests that don't need files. */
   writeInstructions?: (bot: Bot, text: string) => Promise<unknown>;
 }) {
@@ -57,7 +206,7 @@ export function startProvisioner({ t3Url, token, listBots, saveBot, getSettings,
 
   async function connect() {
     if (client) return client;
-    const c = new T3Client({ baseUrl: t3Url, token, clientLabel: "bot-gateway" });
+    const c = new T3Client({ baseUrl: t3Url, token, clientLabel: "bot-gateway", beforeRequest, timeoutMs: callTimeoutMs });
     await c.connect();
     c.ws.addEventListener("close", () => {
       if (client === c) client = null;
@@ -84,10 +233,12 @@ export function startProvisioner({ t3Url, token, listBots, saveBot, getSettings,
             const p = byId.get(bot.projectId)!;
             // A project the Bot was made from keeps its own title and icon.
             if (!bot.adopted) await syncBotProject(c, bot, p);
-            if (!bot.mainThreadId) await launchMain(c, bot, settings, p.defaultModelSelection);
-            else if (bot.pendingBrief) await deliverBrief(c, bot);
+            if (!bot.mainThreadId) await launchMain(c, bot, settings, p.defaultModelSelection, saveBot);
+            else if (owesBrief(bot)) await deliverBrief(c, bot, saveBot);
           }
         } catch (error) {
+          // A T3 that stopped answering would make every later Bot wait out its own timeout: end the tick and reconnect.
+          if (isT3Timeout(error)) throw error;
           console.error(`[provisioner] ${bot.slug}:`, (error as Error).message ?? error);
         }
       }
@@ -117,41 +268,7 @@ export function startProvisioner({ t3Url, token, listBots, saveBot, getSettings,
     }
     await saveBot(bot.slug, { projectId });
     if (!bot.adopted) await syncBotProject(c, bot, { ...existing, id: projectId });
-    await launchMain(c, { ...bot, projectId }, settings, model);
-  }
-
-  async function launchMain(c: T3Client, bot: Bot, settings: ProvisionerSettings, model: unknown) {
-    const threadId = randomUUID();
-    await c.call("orchestration.launchThread", {
-      commandId: randomUUID(),
-      threadId,
-      projectId: bot.projectId,
-      title: bot.name,
-      modelSelection: model ?? settings.defaultModel ?? DEFAULT_MODEL,
-      runtimeMode: settings.autoReview === false ? "full-access" : "auto",
-      interactionMode: "default",
-      workspaceStrategy: { type: "root" },
-    });
-    await saveBot(bot.slug, { mainThreadId: threadId, model: null });
-    console.log(`[provisioner] started main thread for ${bot.slug}`);
-    if (bot.brief || bot.pendingBrief) await deliverBrief(c, { ...bot, mainThreadId: threadId });
-  }
-
-  async function deliverBrief(c: T3Client, bot: Bot) {
-    const brief = bot.pendingBrief ?? bot.brief;
-    if (!brief) return;
-    const from = bot.createdBy ? `From ${bot.createdBy}: ` : "";
-    await c.dispatch({
-      type: "message.dispatch",
-      threadId: bot.mainThreadId,
-      messageId: randomUUID(),
-      text: from + brief,
-      attachments: [],
-      createdBy: "agent",
-      creationSource: "server",
-      dispatchMode: { type: "queue_after_active" },
-    });
-    await saveBot(bot.slug, { brief: null, pendingBrief: null });
+    await launchMain(c, { ...bot, projectId }, settings, model, saveBot);
   }
 
   function runTick() {
@@ -168,5 +285,5 @@ export function startProvisioner({ t3Url, token, listBots, saveBot, getSettings,
   };
   const timer = setInterval(() => { void runTick(); }, intervalMs);
   void runTick();
-  return { stop: () => clearInterval(timer), runNow };
+  return { stop: () => { clearInterval(timer); client?.close(); client = null; }, runNow };
 }
