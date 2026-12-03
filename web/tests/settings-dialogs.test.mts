@@ -603,20 +603,30 @@ test("a Petdex sprite failure keeps the gallery available for another choice", a
   assert.ok(button("Boba"));
 });
 
-// Live Petdex sheets are labelled version 1 but are 1536 × 2288 with 11 rows. happy-dom has no canvas or image decoder, so stand in for both.
+// Live Petdex sheets are labelled version 1 but are 1536 × 2288 with 11 rows, and their rows are only partly filled. happy-dom has no canvas or image decoder, so stand in for both.
 const petdexSheet = { width: 1536, height: 2288, close() {} };
-const stubSheet = (bitmap = petdexSheet) => {
-  globalThis.createImageBitmap = async () => bitmap;
-  (window.HTMLCanvasElement.prototype as any).getContext = () => ({ drawImage() {} });
-  window.HTMLCanvasElement.prototype.toDataURL = function () { return `data:image/png;base64,${this.width}x${this.height}`; };
+// Source frames drawn onto each canvas size, and how many frames each atlas row really has (row 3 is a 4-frame wave).
+let draws, framesInRow;
+const stubSheet = t => {
+  draws = []; framesInRow = { 3: 4 };
+  const proto = window.HTMLCanvasElement.prototype as any, saved = [proto.getContext, proto.toDataURL, globalThis.createImageBitmap];
+  globalThis.createImageBitmap = async () => petdexSheet;
+  proto.getContext = function () {
+    const canvas = this; let last = { sx: 0, sy: 0 };
+    return { clearRect() {}, drawImage: (_bitmap, sx, sy, _sw, _sh, dx, dy) => { last = { sx, sy }; draws.push({ width: canvas.width, sx: sx / 192, sy: sy / 208, dx, dy }); },
+      getImageData: () => ({ data: new Uint8ClampedArray(192 * 208 * 4).fill(last.sx / 192 < (framesInRow[last.sy / 208] ?? 8) ? 255 : 0) }) };
+  };
+  proto.toDataURL = function () { return `data:image/png;base64,${this.width}x${this.height}`; };
+  t.after(() => { [proto.getContext, proto.toDataURL, globalThis.createImageBitmap] = saved; });
 };
 const openPetdex = async (onSave) => {
   await render(h(AvatarEditorDialog, { initial: { shape: "ball", color: "teal" }, onSave, onClose() {} }));
   await click(button("Petdex")); await act(async () => new Promise(resolve => setTimeout(resolve, 0)));
 };
+const slowPet = (slug) => { let release; const inner = handleRequest; handleRequest = async (url, init) => url.includes(slug) ? new Promise(resolve => { release = () => resolve(new Response("sheet")); }) : inner(url, init); return () => act(async () => { release(); await new Promise(resolve => setTimeout(resolve, 0)); }); };
 
-test("Petdex loads Boba and Nukey from the sheet's real 11-row layout", async () => {
-  stubSheet(); const saved = [];
+test("Petdex loads Boba and Nukey from the sheet's real 11-row layout, saving a 768x672 sheet that repeats a short row's frames", async t => {
+  stubSheet(t); const saved = [];
   await openPetdex(async draft => { saved.push(draft); });
   handleRequest = (inner => async (url, init) => url.includes("boba") ? new Response("sheet") : inner(url, init))(handleRequest);
   for (const name of ["Boba", "Nukey"]) {
@@ -624,19 +634,45 @@ test("Petdex loads Boba and Nukey from the sheet's real 11-row layout", async ()
     assert.doesNotMatch(document.body.textContent, /gallery is still available/, `${name} loads`);
   }
   await click(button("Done"));
-  assert.equal(saved.length, 1); assert.equal(saved[0].avatarPetdex.startsWith("data:image/png"), true);
+  assert.equal(saved.length, 1); assert.equal(saved[0].avatarPetdex, "data:image/png;base64,768x672"); assert.equal(saved[0].avatarImage, "data:image/png;base64,256x256");
+  // Atlas row 3 is the second saved row (dy 96): its four frames fill all eight columns, 0 1 2 3 0 1 2 3.
+  const wave = draws.filter(draw => draw.width === 768 && draw.dy < 192 && draw.dy >= 96).slice(-8);
+  assert.deepEqual(wave.map(draw => draw.sx), [0, 1, 2, 3, 0, 1, 2, 3]); assert.ok(wave.every(draw => draw.sy === 3));
+  const idle = draws.filter(draw => draw.width === 768 && draw.dy < 96).slice(-8);
+  assert.deepEqual(idle.map(draw => draw.sx), [0, 1, 2, 3, 4, 5, 6, 7], "a full row plays as drawn");
 });
 
-test("a Petdex pet that finishes loading after leaving the tab doesn't change the avatar", async () => {
-  stubSheet(); const saved = []; let release;
+test("a Petdex pet that finishes loading after leaving the tab doesn't change the avatar", async t => {
+  stubSheet(t); const saved = [];
   await openPetdex(async draft => { saved.push(draft); });
-  handleRequest = (inner => async (url, init) => url.includes("nukey") ? new Promise(resolve => { release = () => resolve(new Response("sheet")); }) : inner(url, init))(handleRequest);
+  const finish = slowPet("nukey");
   await click(button("Nukey"));
   await click([...document.querySelectorAll('[role="tab"]')].find(tab => tab.textContent.startsWith("Bot"))); await click(button("Reset to default"));
-  await act(async () => { release(); await new Promise(resolve => setTimeout(resolve, 0)); });
+  await finish();
   await click(button("Done"));
   assert.equal(saved.length, 1, "the reset is what gets saved");
   assert.equal(saved[0].avatarPetdex, null, "not the pet that arrived late"); assert.equal(saved[0].avatarImage, null);
+});
+
+test("Reset on the Petdex tab drops a pet still downloading", async t => {
+  stubSheet(t); const saved = [];
+  await openPetdex(async draft => { saved.push(draft); });
+  const finish = slowPet("nukey");
+  await click(button("Nukey"));
+  await click(button("Reset")); await finish();
+  await click(button("Done"));
+  assert.equal(saved.length, 1); assert.equal(saved[0].avatarPetdex, null, "the late pet doesn't undo the reset");
+});
+
+test("Done waits for a pet that is still downloading, then saves it", async t => {
+  stubSheet(t); const saved = [];
+  await openPetdex(async draft => { saved.push(draft); });
+  const finish = slowPet("nukey");
+  await click(button("Nukey"));
+  assert.equal(button("Done").disabled, true, "Done can't close over the pick while it loads");
+  await finish();
+  assert.equal(button("Done").disabled, false); await click(button("Done"));
+  assert.equal(saved[0].avatarPetdex, "data:image/png;base64,768x672");
 });
 
 test("a saved Petdex still stays visible while its animation is unavailable", async () => {
@@ -650,11 +686,10 @@ test("a saved Petdex still stays visible while its animation is unavailable", as
   assert.ok(document.querySelector(".petdex-sprites") && !shown(), "the animation replaces it once the sheet is there");
 });
 
-test("an older Petdex save keeps its still and a saved Petdex never asks Petdex for anything", async () => {
-  const still = "/api/bots/example/avatar/" + "a".repeat(64) + ".png";
-  await render(h(Avatar, { shape: "sphere", color: "teal", picture: still, petdex: "boba", size: 64 }));
-  await act(async () => new Promise(resolve => setTimeout(resolve, 0)));
-  assert.ok(document.querySelector(`img[src="${still}"]`)); assert.equal(document.querySelector(".petdex-sprites"), null);
+test("small and still Petdex avatars show the saved still without loading the sheet or asking Petdex for anything", async () => {
+  const still = "/api/bots/example/avatar/" + "a".repeat(64) + ".png", sheet = "/api/bots/example/avatar/" + "b".repeat(64) + ".png";
+  await render(h("div", null, h(Avatar, { shape: "sphere", color: "teal", picture: still, petdex: sheet, size: 16 }), h(Avatar, { shape: "sphere", color: "teal", picture: still, petdex: sheet, size: 64, still: true })));
+  assert.equal(document.querySelectorAll(`img[src="${still}"]`).length, 2); assert.equal(document.querySelector(`img[src="${sheet}"]`), null);
   assert.deepEqual(requests.filter(request => String(request.url).includes("petdex.dev")), []);
 });
 

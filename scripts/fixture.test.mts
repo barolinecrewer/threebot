@@ -1264,6 +1264,12 @@ test('a Petdex avatar survives saving and reloading, and clearing removes it and
     assert.equal((await sharp(Buffer.from(await sheet.arrayBuffer())).metadata()).width, 768);
     assert.equal((await fixture.request(`/api/bots/${bot}`, 'PUT', { avatarPetdex: 'boba' })).status, 400, 'a catalog slug is not a saved pet');
     assert.equal((await fixture.request(`/api/bots/${bot}`, 'PUT', { avatarPetdex: await image(768, 96) })).status, 400, 'nor is a sheet of another layout');
+    // A new Bot can start with a pet; a bad sheet refuses the whole Bot.
+    const before = (await fixture.request('/api/bots')).body.bots.length;
+    assert.equal((await fixture.request('/api/bots', 'POST', { name: 'Pet Bot', shape: 'sphere', color: 'teal', avatarPetdex: await image(768, 96) })).status, 400);
+    assert.equal((await fixture.request('/api/bots')).body.bots.length, before, 'nothing was created');
+    const created = (await fixture.request('/api/bots', 'POST', { name: 'Pet Bot', shape: 'sphere', color: 'teal', avatarPetdex: await image(768, 672) })).body;
+    assert.match(created.avatarPetdex, /^\/api\/bots\/pet-bot\/avatar\/[a-f0-9]{64}\.png$/);
     await fixture.request(`/api/bots/${bot}`, 'PUT', { avatarImage: null, avatarPetdex: null });
     const cleared = (await fixture.request('/api/bots')).body.bots.find((b: Json) => b.slug === bot);
     assert.deepEqual([cleared.avatarImage, cleared.avatarPetdex], [null, null]);

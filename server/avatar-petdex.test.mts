@@ -7,8 +7,8 @@ import sharp from "sharp";
 import { avatarPetdexPatch } from "./avatar-petdex.mts";
 import { readAvatarImage } from "./avatar-images.mts";
 
-const sheet = (width = 768, height = 672, type: "png" | "webp" = "png") => sharp({ create: { width, height, channels: 4, background: "#ff1234" } })[type]().toBuffer()
-  .then(bytes => `data:image/${type};base64,${bytes.toString("base64")}`);
+const sheet = (width = 768, height = 672, type: "png" | "webp" = "png", as = type) => sharp({ create: { width, height, channels: 4, background: "#ff1234" } })[type]().toBuffer()
+  .then(bytes => `data:image/${as};base64,${bytes.toString("base64")}`);
 const rejected = (error: { status?: number }) => error.status === 400;
 
 test("a Petdex avatar is the saved sheet: stored, kept on resend, cleared with null and never a URL or slug", async t => {
@@ -17,12 +17,12 @@ test("a Petdex avatar is the saved sheet: stored, kept on resend, cleared with n
   const bot: { workspaceRoot: string; slug: string; avatarPetdex?: unknown } = { workspaceRoot, slug: "boba-bot" };
 
   assert.deepEqual(await avatarPetdexPatch(bot, { name: "bot" }), { name: "bot" });
-  for (const value of ["boba", "https://assets.petdex.dev/pet.webp", "/api/bots/other/avatar/" + "a".repeat(64) + ".png", "", 2, {}, await sheet(768, 96), await sheet(1536, 2288), "data:image/png;base64," + Buffer.from("<svg/>").toString("base64")]) {
+  for (const value of ["boba", "https://assets.petdex.dev/pet.webp", "/api/bots/other/avatar/" + "a".repeat(64) + ".png", "", 2, {}, await sheet(768, 96), await sheet(1536, 2288), await sheet(768, 672, "webp"), await sheet(768, 672, "webp", "png"), "data:image/png;base64," + "A".repeat(6 * 1024 * 1024), "data:image/png;base64," + Buffer.from("<svg/>").toString("base64")]) {
     await assert.rejects(avatarPetdexPatch(bot, { avatarPetdex: value }), rejected);
   }
 
   // Save, then reload: the Bot keeps a reference that reads back as the same static sheet.
-  const saved = (await avatarPetdexPatch(bot, { avatarPetdex: await sheet(768, 672, "webp") })).avatarPetdex as string;
+  const saved = (await avatarPetdexPatch(bot, { avatarPetdex: await sheet() })).avatarPetdex as string;
   assert.match(saved, /^\/api\/bots\/boba-bot\/avatar\/[a-f0-9]{64}\.png$/);
   const meta = await sharp(await readAvatarImage(bot, saved)).metadata();
   assert.deepEqual([meta.format, meta.width, meta.height], ["png", 768, 672]);

@@ -10,7 +10,7 @@ import { avatarMaterial, type AvatarMaterialName } from "../../../shared/avatar-
 import { ColorPicker } from "./ColorPicker";
 import { importDefinition, isLegacyDefinition, isObjectShape, OBJECT_AVATARS, objectShape, safeDefinition } from "../lib/objectAvatars";
 import type { Drawing, DrawingOption } from "../lib/avatarDrawing";
-import { petdexManifest, petdexRows, type PetdexPet } from "../lib/petdex";
+import { petdexFetch, petdexManifest, petdexRows, type PetdexPet } from "../lib/petdex";
 import { PETDEX_COLUMNS, PETDEX_FRAME, PETDEX_SHEET_HEIGHT, PETDEX_SHEET_ROWS, PETDEX_SHEET_WIDTH } from "../../../shared/petdex-sheet.mts";
 import "./avatar-editor.css";
 
@@ -173,7 +173,8 @@ function DrawPanel({ draw, chosen, color, disabled, onClose }: { draw: DrawContr
 type Crop = { source: HTMLImageElement; zoom: number; x: number; y: number };
 const MAX_IMAGE_BYTES = 25 * 1024 * 1024;
 
-function PetdexPicker({ disabled, onUse }: { disabled: boolean; onUse: (pet: PetdexPet, still: string, sheet: string) => void }) {
+// `version` is the editor's own counter: Reset and leaving bump it, which drops a pick still downloading. `setBusy` keeps Done from closing over it.
+function PetdexPicker({ disabled, version, setBusy, onUse }: { disabled: boolean; version: { current: number }; setBusy: (busy: boolean) => void; onUse: (still: string, sheet: string) => void }) {
   const [pets, setPets] = useState<PetdexPet[]>([]);
   const [query, setQuery] = useState("");
   const [loading, setLoading] = useState(true);
@@ -191,39 +192,50 @@ function PetdexPicker({ disabled, onUse }: { disabled: boolean; onUse: (pet: Pet
   const term = query.trim().toLocaleLowerCase();
   const matches = pets.filter(pet => pet.displayName.toLocaleLowerCase().includes(term) || pet.slug.includes(term)).slice(0, 60);
   const select = async (pet: PetdexPet) => {
-    setUsing(pet.slug); setSelectError("");
+    setUsing(pet.slug); setSelectError(""); setBusy(true);
+    const token = ++version.current;
+    const stale = () => !mounted.current || token !== version.current;
     let bitmap: ImageBitmap | undefined;
     try {
-      const response = await fetch(pet.spritesheetUrl);
+      const response = await fetch(pet.spritesheetUrl, petdexFetch(30_000));
       if (!response.ok) throw Error();
       const blob = await response.blob();
       if (blob.size > MAX_IMAGE_BYTES) throw Error();
       bitmap = await createImageBitmap(blob);
-      // Left the tab, reset or closed while it loaded: the choice no longer stands.
-      if (!mounted.current) return;
-      if (bitmap.width * bitmap.height > 40_000_000) throw Error();
+      if (stale()) return;
       const rows = petdexRows(bitmap.width, bitmap.height);
       const frameWidth = bitmap.width / PETDEX_COLUMNS, frameHeight = bitmap.height / rows;
+      const make = (width: number, height: number) => {
+        const canvas = document.createElement("canvas"); canvas.width = width; canvas.height = height;
+        const context = canvas.getContext("2d", { willReadFrequently: true }); if (!context) throw Error();
+        return { canvas, context };
+      };
       const draw = (context: CanvasRenderingContext2D, row: number, column: number, x: number, y: number, box: number) => {
         const scale = Math.min(box / frameWidth, box / frameHeight);
         context.drawImage(bitmap!, column * frameWidth, row * frameHeight, frameWidth, frameHeight, x + (box - frameWidth * scale) / 2, y + (box - frameHeight * scale) / 2, frameWidth * scale, frameHeight * scale);
       };
-      const make = (width: number, height: number) => {
-        const canvas = document.createElement("canvas"); canvas.width = width; canvas.height = height;
-        const context = canvas.getContext("2d"); if (!context) throw Error();
-        return { canvas, context };
+      // Rows are only partly filled (a wave may have 4 frames): the empty trailing cells would make the pet vanish, so the sheet repeats the drawn frames instead.
+      const cell = make(frameWidth, frameHeight);
+      const drawn = (row: number, column: number) => {
+        cell.context.clearRect(0, 0, frameWidth, frameHeight); cell.context.drawImage(bitmap!, column * frameWidth, row * frameHeight, frameWidth, frameHeight, 0, 0, frameWidth, frameHeight);
+        const { data } = cell.context.getImageData(0, 0, frameWidth, frameHeight);
+        let opaque = 0; for (let i = 3; i < data.length; i += 4) if (data[i] > 16) opaque++;
+        return opaque > 100;
       };
       // The still is the pet at rest; the sheet holds only the rows Threebot's states play, small enough to keep with the Bot.
       const still = make(256, 256); draw(still.context, 0, 0, 0, 0, 256);
       const sheet = make(PETDEX_SHEET_WIDTH, PETDEX_SHEET_HEIGHT);
-      PETDEX_SHEET_ROWS.forEach((row, index) => { for (let column = 0; column < PETDEX_COLUMNS; column++) draw(sheet.context, row, column, column * PETDEX_FRAME, index * PETDEX_FRAME, PETDEX_FRAME); });
-      onUse(pet, still.canvas.toDataURL("image/png"), sheet.canvas.toDataURL("image/png"));
-    } catch { if (mounted.current) setSelectError("Couldn't load that pet. The gallery is still available; try another one."); }
-    finally { bitmap?.close(); if (mounted.current) setUsing(""); }
+      PETDEX_SHEET_ROWS.forEach((row, index) => {
+        let frames = PETDEX_COLUMNS; while (frames > 1 && !drawn(row, frames - 1)) frames--;
+        for (let column = 0; column < PETDEX_COLUMNS; column++) draw(sheet.context, row, column % frames, column * PETDEX_FRAME, index * PETDEX_FRAME, PETDEX_FRAME);
+      });
+      onUse(still.canvas.toDataURL("image/png"), sheet.canvas.toDataURL("image/png"));
+    } catch { if (!stale()) setSelectError("Couldn't load that pet. The gallery is still available; try another one."); }
+    finally { bitmap?.close(); if (token === version.current) setBusy(false); if (mounted.current) setUsing(""); }
   };
   return <div className="avatar-upload">
     <p className="avatar-section-title !mt-0">Choose a Petdex pet</p>
-    <input aria-label="Search Petdex pets" value={query} onChange={event => setQuery(event.target.value)} placeholder="Search pets" />
+    <input aria-label="Search Petdex pets" type="search" disabled={disabled} className="mb-3 h-10 w-full rounded-xl border border-line bg-transparent px-3 text-[16px] outline-none focus:border-line-strong" value={query} onChange={event => setQuery(event.target.value)} placeholder="Search pets" />
     {loading && <p>Loading Petdex…</p>}
     {manifestError && <p role="alert" className="avatar-editor-error">{manifestError}</p>}
     {selectError && <p role="alert" className="avatar-editor-error">{selectError}</p>}
@@ -267,7 +279,7 @@ export function AvatarEditor({ value, onChange, disabled = false, onPendingChang
   const startedAt = draw?.drawing?.startedAt;
   const previewMaterial = drawn && drawingMaterial && drawingMaterial.startedAt === startedAt ? drawingMaterial.material : value.material;
   const previewDefinition = safeDefinition(drawn ?? value.avatarDefinition);
-  const materialAvailable = (drawn || (!value.avatarImage && isObjectShape(value.shape))) && !(previewDefinition && isLegacyDefinition(previewDefinition));
+  const materialAvailable = (drawn || (!value.avatarImage && !value.avatarPetdex && isObjectShape(value.shape))) && !(previewDefinition && isLegacyDefinition(previewDefinition));
   const drawWithMaterial = draw && { ...draw, use: (definition: AvatarDefinition) => draw.use(definition, previewMaterial) };
   const input = useRef<HTMLInputElement>(null);
   const camera = useRef<HTMLInputElement>(null);
@@ -330,7 +342,7 @@ export function AvatarEditor({ value, onChange, disabled = false, onPendingChang
         <legend className="avatar-section-title !mt-0">Material</legend>
         {materialNames.map(material => <Pill key={material} variant={avatarMaterial(previewMaterial) === material ? "primary" : "soft"} aria-pressed={avatarMaterial(previewMaterial) === material} onClick={() => drawn ? setDrawingMaterial({ startedAt, material }) : onChange({ ...value, material })}>{MATERIALS[material]}</Pill>)}
       </fieldset>}
-      {tab === "bot" ? <AvatarPicker labels shape={value.shape} color={value.color} disabled={disabled} shared={shared} draw={drawWithMaterial} onPreview={setDrawn} onChange={(shape, color, definition) => onChange({ ...value, shape, color, avatarImage: null, avatarPetdex: null, avatarDefinition: definition ?? (shape === value.shape ? value.avatarDefinition : null) })} /> : tab === "petdex" ? <PetdexPicker disabled={disabled} onUse={(_pet, avatarImage, avatarPetdex) => onChange({ ...value, avatarImage, avatarPetdex, avatarDefinition: null })} /> : <div className={clsx("avatar-upload", loading && "opacity-50")} onDragOver={e => e.preventDefault()} onDrop={e => { e.preventDefault(); void load(e.dataTransfer.files[0]); }}>
+      {tab === "bot" ? <AvatarPicker labels shape={value.shape} color={value.color} disabled={disabled} shared={shared} draw={drawWithMaterial} onPreview={setDrawn} onChange={(shape, color, definition) => onChange({ ...value, shape, color, avatarImage: null, avatarPetdex: null, avatarDefinition: definition ?? (shape === value.shape ? value.avatarDefinition : null) })} /> : tab === "petdex" ? <PetdexPicker disabled={disabled} version={version} setBusy={setLoading} onUse={(avatarImage, avatarPetdex) => onChange({ ...value, avatarImage, avatarPetdex, avatarDefinition: null })} /> : <div className={clsx("avatar-upload", loading && "opacity-50")} onDragOver={e => e.preventDefault()} onDrop={e => { e.preventDefault(); void load(e.dataTransfer.files[0]); }}>
         {crop ? <>
           <div className="avatar-crop" aria-label="Drag to reposition" onPointerDown={e => { if (disabled) return; e.currentTarget.setPointerCapture(e.pointerId); drag.current = { x: e.clientX, y: e.clientY, startX: crop.x, startY: crop.y }; }} onPointerMove={e => { if (!drag.current) return; const size = e.currentTarget.clientWidth; setCrop(limitCrop({ ...crop, x: drag.current.startX + (e.clientX - drag.current.x) / size, y: drag.current.startY + (e.clientY - drag.current.y) / size })); }} onPointerUp={() => { drag.current = null; }} onPointerCancel={() => { drag.current = null; }}>
             <img draggable={false} alt="" src={crop.source.src} style={{ width: `${100 * crop.source.naturalWidth / Math.min(crop.source.naturalWidth, crop.source.naturalHeight) * crop.zoom}%`, maxWidth: "none", transform: `translate(calc(-50% + ${crop.x * 240}px), calc(-50% + ${crop.y * 240}px))` }} />

@@ -5,13 +5,15 @@ export type PetdexPet = {
   displayName: string;
   submittedBy: string;
   spritesheetUrl: string;
-  spriteVersionNumber: number;
 };
+
+/** Petdex is a third party: send no referrer or cookies, and give up on a stalled host. */
+export const petdexFetch = (ms: number): RequestInit => ({ referrerPolicy: "no-referrer", credentials: "omit", signal: AbortSignal.timeout(ms) });
 
 let manifest: Promise<PetdexPet[]> | null = null;
 
 export function petdexManifest() {
-  if (!manifest) manifest = fetch("https://petdex.dev/api/manifest")
+  if (!manifest) manifest = fetch("https://petdex.dev/api/manifest", petdexFetch(15_000))
     .then(response => { if (!response.ok) throw Error("Petdex is unavailable"); return response.json(); })
     .then(data => {
       if (!Array.isArray(data.pets)) throw Error("Invalid Petdex manifest");
@@ -20,8 +22,7 @@ export function petdexManifest() {
         const item = pet as Partial<PetdexPet>;
         return typeof item.slug === "string" && /^[a-z0-9][a-z0-9-]{0,63}$/.test(item.slug)
           && typeof item.displayName === "string" && typeof item.submittedBy === "string"
-          && typeof item.spritesheetUrl === "string" && item.spritesheetUrl.startsWith("https://assets.petdex.dev/")
-          && (item.spriteVersionNumber === 1 || item.spriteVersionNumber === 2);
+          && typeof item.spritesheetUrl === "string" && item.spritesheetUrl.startsWith("https://assets.petdex.dev/");
       });
     }).catch(error => { manifest = null; throw error; });
   return manifest;
@@ -46,6 +47,5 @@ export function petdexStateRow(state: string): number {
   if (["thinking", "searching", "curious", "suspicious", "writing"].includes(state)) return 8;
   if (["working", "sending", "receiving", "uploading", "dictating", "spawning", "progress"].includes(state)) return 7;
   if (["orbit", "bouncing", "dragging", "waking"].includes(state)) return 4;
-  if (["sleeping", "drowsy", "powering-down", "bored"].includes(state)) return 0;
   return 0;
 }
