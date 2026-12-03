@@ -214,7 +214,7 @@ function PetdexPicker({ disabled, version, setBusy, onUse }: { disabled: boolean
         const scale = Math.min(box / frameWidth, box / frameHeight);
         context.drawImage(bitmap!, column * frameWidth, row * frameHeight, frameWidth, frameHeight, x + (box - frameWidth * scale) / 2, y + (box - frameHeight * scale) / 2, frameWidth * scale, frameHeight * scale);
       };
-      // Rows are only partly filled (a wave may have 4 frames): the empty trailing cells would make the pet vanish, so the sheet repeats the drawn frames instead.
+      // Rows are only partly filled (a wave may have 4 frames): the empty trailing cells would make the pet vanish, so the sheet stretches the drawn frames over all 8 cells.
       const cell = make(frameWidth, frameHeight);
       const drawn = (row: number, column: number) => {
         cell.context.clearRect(0, 0, frameWidth, frameHeight); cell.context.drawImage(bitmap!, column * frameWidth, row * frameHeight, frameWidth, frameHeight, 0, 0, frameWidth, frameHeight);
@@ -227,7 +227,7 @@ function PetdexPicker({ disabled, version, setBusy, onUse }: { disabled: boolean
       const sheet = make(PETDEX_SHEET_WIDTH, PETDEX_SHEET_HEIGHT);
       PETDEX_SHEET_ROWS.forEach((row, index) => {
         let frames = PETDEX_COLUMNS; while (frames > 1 && !drawn(row, frames - 1)) frames--;
-        for (let column = 0; column < PETDEX_COLUMNS; column++) draw(sheet.context, row, column % frames, column * PETDEX_FRAME, index * PETDEX_FRAME, PETDEX_FRAME);
+        for (let column = 0; column < PETDEX_COLUMNS; column++) draw(sheet.context, row, Math.floor(column * frames / PETDEX_COLUMNS), column * PETDEX_FRAME, index * PETDEX_FRAME, PETDEX_FRAME);
       });
       onUse(still.canvas.toDataURL("image/png"), sheet.canvas.toDataURL("image/png"));
     } catch { if (!stale()) setSelectError("Couldn't load that pet. The gallery is still available; try another one."); }
@@ -240,7 +240,7 @@ function PetdexPicker({ disabled, version, setBusy, onUse }: { disabled: boolean
     {manifestError && <p role="alert" className="avatar-editor-error">{manifestError}</p>}
     {selectError && <p role="alert" className="avatar-editor-error">{selectError}</p>}
     {!loading && !manifestError && <div className="grid grid-cols-3 gap-2 sm:grid-cols-4" aria-label="Petdex pets">
-      {matches.map(pet => <button type="button" key={pet.slug} disabled={disabled || !!using} onClick={() => void select(pet)} className="grid justify-items-center gap-1 rounded-xl border border-line p-2 text-center text-xs hover:bg-hover" title={`${pet.displayName} by ${pet.submittedBy}`}>
+      {matches.map(pet => <button type="button" key={pet.slug} disabled={disabled || !!using} onClick={() => void select(pet)} className="grid justify-items-center gap-1 rounded-xl border border-line p-2 text-center text-xs hover:bg-hover" title={pet.submittedBy ? `${pet.displayName} by ${pet.submittedBy}` : pet.displayName}>
         <span className="grid size-12 place-items-center rounded-lg bg-card text-muted"><ImageIcon size={18} aria-hidden="true" /></span>
         <span className="max-w-full truncate">{using === pet.slug ? "Loading…" : pet.displayName}</span>
       </button>)}
@@ -327,8 +327,8 @@ export function AvatarEditor({ value, onChange, disabled = false, onPendingChang
   const reset = () => { version.current++; setLoading(false); setCrop(null); setError(""); onChange(resetAvatar()); };
   const tabs = <div className="avatar-tabs" role="tablist" aria-label="Avatar source">
     <button type="button" role="tab" aria-selected={tab === "bot"} disabled={disabled} onClick={() => { version.current++; setLoading(false); setCrop(null); setTab("bot"); }}><span className="avatar-desktop">Bot</span><span className="avatar-mobile">Shape</span></button>
-    <button type="button" role="tab" aria-selected={tab === "upload"} disabled={disabled} onClick={() => setTab("upload")}>Upload</button>
-    <button type="button" role="tab" aria-selected={tab === "petdex"} disabled={disabled} onClick={() => { setCrop(null); setTab("petdex"); }}>Petdex</button>
+    <button type="button" role="tab" aria-selected={tab === "upload"} disabled={disabled} onClick={() => { if (tab === "petdex") { version.current++; setLoading(false); } setTab("upload"); }}>Upload</button>
+    <button type="button" role="tab" aria-selected={tab === "petdex"} disabled={disabled} onClick={() => { version.current++; setLoading(false); setCrop(null); setTab("petdex"); }}>Petdex</button>
   </div>;
   // One surface: the preview on the left (on top on mobile), the header row and the choices beside it.
   return <div className="avatar-editor" onPaste={e => { const file = Array.from(e.clipboardData.files).find(f => f.type.startsWith("image/")); if (file) { e.preventDefault(); void load(file); } }}>

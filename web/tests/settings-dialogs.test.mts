@@ -608,7 +608,7 @@ const petdexSheet = { width: 1536, height: 2288, close() {} };
 // Source frames drawn onto each canvas size, and how many frames each atlas row really has (row 3 is a 4-frame wave).
 let draws, framesInRow;
 const stubSheet = t => {
-  draws = []; framesInRow = { 3: 4 };
+  draws = []; framesInRow = { 3: 4, 4: 6 };
   const proto = window.HTMLCanvasElement.prototype as any, saved = [proto.getContext, proto.toDataURL, globalThis.createImageBitmap];
   globalThis.createImageBitmap = async () => petdexSheet;
   proto.getContext = function () {
@@ -625,7 +625,7 @@ const openPetdex = async (onSave) => {
 };
 const slowPet = (slug) => { let release; const inner = handleRequest; handleRequest = async (url, init) => url.includes(slug) ? new Promise(resolve => { release = () => resolve(new Response("sheet")); }) : inner(url, init); return () => act(async () => { release(); await new Promise(resolve => setTimeout(resolve, 0)); }); };
 
-test("Petdex loads Boba and Nukey from the sheet's real 11-row layout, saving a 768x672 sheet that repeats a short row's frames", async t => {
+test("Petdex loads Boba and Nukey from the sheet's real 11-row layout, saving a 768x672 sheet that stretches a short row's frames", async t => {
   stubSheet(t); const saved = [];
   await openPetdex(async draft => { saved.push(draft); });
   handleRequest = (inner => async (url, init) => url.includes("boba") ? new Response("sheet") : inner(url, init))(handleRequest);
@@ -635,9 +635,10 @@ test("Petdex loads Boba and Nukey from the sheet's real 11-row layout, saving a 
   }
   await click(button("Done"));
   assert.equal(saved.length, 1); assert.equal(saved[0].avatarPetdex, "data:image/png;base64,768x672"); assert.equal(saved[0].avatarImage, "data:image/png;base64,256x256");
-  // Atlas row 3 is the second saved row (dy 96): its four frames fill all eight columns, 0 1 2 3 0 1 2 3.
+  // Atlas row 3 is the second saved row (dy 96): its four frames stretch over all eight columns, 0 0 1 1 2 2 3 3; row 4's six frames play 0 0 1 2 3 3 4 5.
   const wave = draws.filter(draw => draw.width === 768 && draw.dy < 192 && draw.dy >= 96).slice(-8);
-  assert.deepEqual(wave.map(draw => draw.sx), [0, 1, 2, 3, 0, 1, 2, 3]); assert.ok(wave.every(draw => draw.sy === 3));
+  assert.deepEqual(wave.map(draw => draw.sx), [0, 0, 1, 1, 2, 2, 3, 3]); assert.ok(wave.every(draw => draw.sy === 3));
+  assert.deepEqual(draws.filter(draw => draw.width === 768 && draw.dy >= 192 && draw.dy < 288).slice(-8).map(draw => draw.sx), [0, 0, 1, 2, 3, 3, 4, 5]);
   const idle = draws.filter(draw => draw.width === 768 && draw.dy < 96).slice(-8);
   assert.deepEqual(idle.map(draw => draw.sx), [0, 1, 2, 3, 4, 5, 6, 7], "a full row plays as drawn");
 });
@@ -662,6 +663,15 @@ test("Reset on the Petdex tab drops a pet still downloading", async t => {
   await click(button("Reset")); await finish();
   await click(button("Done"));
   assert.equal(saved.length, 1); assert.equal(saved[0].avatarPetdex, null, "the late pet doesn't undo the reset");
+});
+
+test("Leaving the Petdex tab for Upload doesn't leave Done waiting on the abandoned download", async t => {
+  stubSheet(t);
+  await openPetdex(async () => {});
+  slowPet("nukey");
+  await click(button("Nukey")); assert.equal(button("Done").disabled, true);
+  await click([...document.querySelectorAll('[role="tab"]')].find(tab => tab.textContent.startsWith("Upload")));
+  assert.equal(button("Done").disabled, false);
 });
 
 test("Done waits for a pet that is still downloading, then saves it", async t => {
