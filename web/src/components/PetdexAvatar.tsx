@@ -8,9 +8,9 @@ export function PetdexAvatar({ sheet, picture, state, size, still }: { sheet: st
   const [loaded, setLoaded] = useState("");
   const rows = PETDEX_SHEET_ROWS.length, ready = loaded === sheet;
   // Small and still avatars are the saved still: they don't load the sheet.
-  if (picture && (still || size < 18)) return <img src={picture} width="100%" height="100%" alt="" className="size-full rounded-full object-cover" />;
+  if (picture && (still || size < 18)) return <img src={picture} width={size} height={size} alt="" className="size-full rounded-full object-cover" />;
   return <span className="petdex-avatar size-full rounded-full" aria-hidden="true">
-    {picture && !ready && <img src={picture} width="100%" height="100%" alt="" className="size-full rounded-full object-cover" />}
+    {picture && !ready && <img src={picture} width={size} height={size} alt="" className="size-full rounded-full object-cover" />}
     {!ready && <img key={sheet} src={sheet} hidden alt="" onLoad={() => setLoaded(sheet)} onError={() => setLoaded("")} />}
     {ready && <span className={`petdex-sprites${still || size < 18 ? " petdex-still" : ""}`} style={{ backgroundImage: `url(${JSON.stringify(sheet)})`, backgroundSize: `800% ${rows * 100}%`, backgroundPositionY: `${petdexSheetRow(state) / (rows - 1) * 100}%` }} />}
   </span>;
