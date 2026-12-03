@@ -6,15 +6,16 @@ const MAX_SHEET_BYTES = 4 * 1024 * 1024;
 const fail = (message: string, status = 400) => Object.assign(new Error(message), { status });
 
 /** A Petdex avatar is the small animation sheet the web app drew from the gallery, never a URL to fetch from.
- * Only a sheet of exactly the saved layout is accepted, and it is re-encoded as a static PNG. */
+ * Only a PNG of exactly the saved layout is accepted, and it is re-encoded as a static PNG. */
 export async function decodePetdexSheet(value: unknown) {
-  const match = typeof value === 'string' ? /^data:image\/(png|webp);base64,([A-Za-z0-9+/]+={0,2})$/.exec(value) : null;
-  if (!match || match[2].length > Math.ceil(MAX_SHEET_BYTES / 3) * 4) throw fail('Choose a Petdex pet from the gallery');
+  if (typeof value !== 'string' || value.length > Math.ceil(MAX_SHEET_BYTES / 3) * 4 + 32) throw fail('Choose a Petdex pet from the gallery');
+  const match = /^data:image\/png;base64,([A-Za-z0-9+/]+={0,2})$/.exec(value);
+  if (!match) throw fail('Choose a Petdex pet from the gallery');
   try {
-    const bytes = Buffer.from(match[2], 'base64');
+    const bytes = Buffer.from(match[1], 'base64');
     const options = { limitInputPixels: PETDEX_SHEET_WIDTH * PETDEX_SHEET_HEIGHT, failOn: 'warning', animated: false } as const;
     const { format, width, height } = await sharp(bytes, options).metadata();
-    if (format !== match[1] || width !== PETDEX_SHEET_WIDTH || height !== PETDEX_SHEET_HEIGHT) throw Error('layout');
+    if (format !== 'png' || width !== PETDEX_SHEET_WIDTH || height !== PETDEX_SHEET_HEIGHT) throw Error('layout');
     return await sharp(bytes, options).png().toBuffer();
   } catch { throw fail('Choose a Petdex pet from the gallery'); }
 }

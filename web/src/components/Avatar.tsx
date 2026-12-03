@@ -14,8 +14,8 @@ import "./petdex-avatar.css";
 export { SHAPE_NAMES, COLORS, COLOR_NAMES, botColor } from "../lib/character";
 export type { AppAvatarState, AvatarState } from "../lib/character";
 
-export function useObjectDefinition({ shape = "sphere", picture, definition }: { shape?: string; picture?: string | null; definition?: unknown }, enabled = true) {
-  return useApp((s) => enabled && !picture && isObjectShape(shape) ? safeDefinition(definition) ?? objectDefinition(shape, Object.values(s.bots)) ?? objectDefinition(shape, Object.values(s.historicalBots)) : null);
+export function useObjectDefinition({ shape = "sphere", picture, petdex, definition }: { shape?: string; picture?: string | null; petdex?: string | null; definition?: unknown }, enabled = true) {
+  return useApp((s) => enabled && !picture && !petdex && isObjectShape(shape) ? safeDefinition(definition) ?? objectDefinition(shape, Object.values(s.bots)) ?? objectDefinition(shape, Object.values(s.historicalBots)) : null);
 }
 
 export function Avatar({
@@ -44,7 +44,7 @@ export function Avatar({
   definition?: unknown;
   still?: boolean;
 }) {
-  const object = useObjectDefinition({ shape, picture, definition });
+  const object = useObjectDefinition({ shape, picture, petdex, definition });
   const svg = useRef<SVGSVGElement>(null);
   const player = useRef<AvatarPlayer | null>(null);
   // An object nobody can resolve, such as one a Bot wrote badly, falls back to the ball.
@@ -61,7 +61,7 @@ export function Avatar({
       p.destroy();
       player.current = null;
     };
-  }, [picture, !object]);
+  }, [picture, petdex, !object]);
 
   useLayoutEffect(() => {
     player.current?.update({ shape: engineShape, fill: botColor(color), size, state });

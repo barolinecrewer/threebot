@@ -26,13 +26,13 @@ export const SubagentRow = memo(function SubagentRow({ bot, parentThreadId, item
   const parent = threadIdentity(bot, parentThreadId, threads);
   const identity = target?.kind === "local" && threads[target.threadId]
     ? threadIdentity(bot, target.threadId, threads)
-    : { ...parent, shape: variantShape(parent.shape, target ? target.kind === "remote" ? `${target.environmentId}:${target.threadId}` : target.threadId : item.subagentId || item.id) };
+    : { shape: variantShape(parent.shape, target ? target.kind === "remote" ? `${target.environmentId}:${target.threadId}` : target.threadId : item.subagentId || item.id), color: parent.color };
   const subagentId = typeof item.subagentId === "string" ? item.subagentId : update?.id;
   const stopTarget = typeof agent.runId === "string" && subagentId ? { runId: agent.runId, subagentId } : null;
   const cancellable = !archived && ["pending", "running", "waiting"].includes(status) && stopTarget !== null;
   const result = typeof agent.result === "string" && agent.result && !HANDBACK_NOTE.test(agent.result) ? agent.result : undefined;
   const description = typeof agent.progress === "string" && ["pending", "running", "waiting"].includes(status) ? agent.progress : result;
-  return <div><ThreadRow bot={bot} target={target} shape={identity.shape} color={identity.color} avatarImage={identity.avatarImage} avatarPetdex={identity.avatarPetdex} title={agent.title || childTitle || "Subagent"} status={status} description={description} />
+  return <div><ThreadRow bot={bot} target={target} shape={identity.shape} color={identity.color} title={agent.title || childTitle || "Subagent"} status={status} description={description} />
     {cancellable && stopTarget && <div className="px-3 pb-1.5 text-[12px] text-muted"><button disabled={action.disabled} onClick={() => void action.send({ type: "subagent.stop", threadId: parentThreadId, ...stopTarget })}>Stop task</button></div>}
     {!target && result && <details className="px-3 pb-1.5 text-[12px] text-muted"><summary>Task result</summary><p className="mt-2 max-h-60 overflow-auto whitespace-pre-wrap [overflow-wrap:anywhere]">{result}</p></details>}
     <div className="px-3 pb-1"><WorkFeedback action={action} /></div>
