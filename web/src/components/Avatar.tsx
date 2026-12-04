@@ -2,7 +2,7 @@ import { useLayoutEffect, useRef } from "react";
 import clsx from "clsx";
 import { WandSparkles } from "lucide-react";
 import type { BotRole } from "../lib/botRoles";
-import { AvatarPlayer } from "./avatarPlayer";
+import { AvatarPlayer, STILL_BELOW } from "./avatarPlayer";
 import { ObjectAvatar } from "./ObjectAvatar";
 import { isObjectShape, objectDefinition, safeDefinition } from "../lib/objectAvatars";
 import { useApp } from "../store";
@@ -68,7 +68,7 @@ export function Avatar({
 
   return (
     <span className={clsx("relative inline-block shrink-0", className)} style={{ width: size, height: size }} data-avatar-state={state}>
-      {picture ? <picture className="contents">{stillPicture && <source media="(prefers-reduced-motion: reduce)" srcSet={stillPicture} />}<img src={stillPicture && (still || size < 18) ? stillPicture : picture} width={size} height={size} alt="" className="size-full rounded-full object-cover" /></picture> : object ? <ObjectAvatar key={object.id} definition={object} color={color} size={size} state={state} material={material} still={still} /> : <svg ref={svg} width={size} height={size} className="overflow-visible" aria-hidden="true" />}
+      {picture ? <picture className="contents">{stillPicture && <source media="(prefers-reduced-motion: reduce)" srcSet={stillPicture} />}<img src={stillPicture && (still || size < STILL_BELOW) ? stillPicture : picture} width={size} height={size} alt="" className="size-full rounded-full object-cover" /></picture> : object ? <ObjectAvatar key={object.id} definition={object} color={color} size={size} state={state} material={material} still={still} /> : <svg ref={svg} width={size} height={size} className="overflow-visible" aria-hidden="true" />}
       {role && (
         <span
           role="img"

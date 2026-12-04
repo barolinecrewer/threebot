@@ -38,7 +38,7 @@ const bundle = await buildOnce({
       export { parseVaultCsv, parseCsv } from ${JSON.stringify(`${src}lib/vaultCsv.ts`)};
       export { SettingsDialog } from ${JSON.stringify(`${src}components/SettingsDialog.tsx`)};
       export { AvatarPicker, NewBotDialog, RenameBotDialog } from ${JSON.stringify(`${src}components/NewBotDialog.tsx`)};
-      export { AvatarEditorDialog } from ${JSON.stringify(`${src}components/AvatarEditor.tsx`)};
+      export { AvatarEditorDialog, rawAvatarDataUrl } from ${JSON.stringify(`${src}components/AvatarEditor.tsx`)};
       export { createCharacter } from ${JSON.stringify(`${src}lib/character.ts`)};
       export { AvatarPlayer } from ${JSON.stringify(`${src}components/avatarPlayer.ts`)};
       export { AvatarDialog } from ${JSON.stringify(`${src}components/Details.tsx`)};
@@ -53,7 +53,7 @@ assert.ok(entry);
 const testDir = await mkdtemp(join(tmpdir(), "bot-settings-tests-"));
 const testEntry = join(testDir, "components.mjs");
 await writeFile(testEntry, entry.code);
-const { parseVaultCsv, parseCsv, createElement: h, act, useState, createRoot, SettingsDialog, SkillsDialog, t3, AvatarPicker, NewBotDialog, RenameBotDialog, AvatarEditorDialog, AvatarDialog, Modal, useApp, createCharacter, AvatarPlayer, Sidebar, keepFullscreen } = await import(pathToFileURL(testEntry).href);
+const { parseVaultCsv, parseCsv, createElement: h, act, useState, createRoot, SettingsDialog, SkillsDialog, t3, AvatarPicker, NewBotDialog, RenameBotDialog, AvatarEditorDialog, rawAvatarDataUrl, AvatarDialog, Modal, useApp, createCharacter, AvatarPlayer, Sidebar, keepFullscreen } = await import(pathToFileURL(testEntry).href);
 after(async () => { for (const channel of channels) { channel.port1.close(); channel.port2.close(); } await window.happyDOM.close(); await rm(testDir, { recursive: true }); });
 let root, host, requests, settings, handleRequest;
 beforeEach(() => {
@@ -956,4 +956,21 @@ test("New Bot saves chosen and new sections, and the sidebar menu toggles Bot Cr
   await click(button("Remove Bot Creator"));
   assert.equal(host.querySelectorAll(".pinned-bot").length, 2);
   assert.deepEqual(requests.filter(({ url }) => url === "/api/bots/beta").map(({ body }) => JSON.parse(body)), [{ creator: true }, { creator: false }]);
+});
+
+test("rawAvatarDataUrl keeps uncropped GIF and RIFF-WEBP bytes and rejects cropped or non-RIFF inputs", () => {
+  const encode = (bytes: string, mime = "image/png") => `data:${mime};base64,${btoa(bytes)}`;
+  const gif = encode("GIF89a\x01\x00\x01\x00\x00\x00\x00", "image/webp");
+  const webp = encode("RIFF\x24\x00\x00\x00WEBPVP8 ", "image/gif");
+  const fakeWebp = encode("XXXX\x24\x00\x00\x00WEBPVP8 ", "image/webp");
+  const png = encode("\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR", "image/png");
+
+  assert.equal(rawAvatarDataUrl(gif, { zoom: 1, x: 0, y: 0 }), `data:image/gif;base64,${gif.split(",")[1]}`);
+  assert.equal(rawAvatarDataUrl(webp, { zoom: 1, x: 0, y: 0 }), `data:image/webp;base64,${webp.split(",")[1]}`);
+  assert.equal(rawAvatarDataUrl(fakeWebp, { zoom: 1, x: 0, y: 0 }), null);
+  assert.equal(rawAvatarDataUrl(gif, { zoom: 1.5, x: 0, y: 0 }), null);
+  assert.equal(rawAvatarDataUrl(webp, { zoom: 1, x: 0.1, y: 0 }), null);
+  assert.equal(rawAvatarDataUrl(webp, { zoom: 1, x: 0, y: -0.1 }), null);
+  assert.equal(rawAvatarDataUrl(png, { zoom: 1, x: 0, y: 0 }), null);
+  assert.equal(rawAvatarDataUrl("https://example.com/a.gif", { zoom: 1, x: 0, y: 0 }), null);
 });

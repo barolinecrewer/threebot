@@ -14,7 +14,7 @@
   .edit-bot-sheet .edit-bot-avatar { display: flex; width: 96.8px; height: 96.8px; margin: 0 auto; }
   .edit-bot-avatar > span:first-child { width: 96.8px !important; height: 96.8px !important; }
   .edit-bot-avatar > span:first-child > svg,
-  .edit-bot-avatar > span:first-child > img { width: 100% !important; height: 100% !important; }
+  .edit-bot-avatar > span:first-child img { width: 100% !important; height: 100% !important; }
   .edit-bot-sheet .edit-bot-label { margin: 21.286px 18px 8px; }
   .edit-bot-sheet label.edit-bot-label { margin-top: 21.076px; }
   .edit-bot-sheet .edit-bot-name,

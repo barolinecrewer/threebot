@@ -73,7 +73,8 @@ export async function botFace(bot: IconBot): Promise<{ png: Buffer; version: str
   const picture = avatarImageFile(bot.avatarImage);
   if (picture) {
     try {
-      const png = await cached(`avatar:${bot.slug}`, picture, async () => sharp(await readAvatarImage(bot, bot.avatarImage)).resize(ICON_SIZE, ICON_SIZE).png().toBuffer());
+      const still = typeof bot.avatarImage === "string" ? bot.avatarImage.replace(/\.webp$/, ".png") : bot.avatarImage;
+      const png = await cached(`avatar:${bot.slug}`, picture, async () => sharp(await readAvatarImage(bot, still)).resize(ICON_SIZE, ICON_SIZE).png().toBuffer());
       return { png, version: iconVersion(bot), fallback: false };
     } catch { /* the drawn face below */ }
   }

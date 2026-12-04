@@ -3,7 +3,7 @@ import { applyInk, avatarShape, characterState, createCharacter, paintsEyes, typ
 
 const FRAME_MS = 1000 / 60;
 export const FOLLOW_MIN_SIZE = 48;
-const STILL_BELOW = 18;
+export const STILL_BELOW = 18;
 
 export interface AvatarProps {
   shape: string;

@@ -5,8 +5,11 @@ import { constants } from 'node:fs';
 import path from 'node:path';
 
 export const MAX_AVATAR_BYTES = 25 * 1024 * 1024;
+/** Cap animated output separately so heavy animations fall back to a static PNG instead of shipping huge files to every viewer. */
+export const MAX_ANIMATED_BYTES = 5 * 1024 * 1024;
 /** Frames an animated avatar may keep: re-encoding time grows quickly with the frame count. */
 export const MAX_FRAMES = 300;
+const ANIMATED_ENCODE_TIMEOUT_SECONDS = 10;
 export const AVATAR_BODY_LIMIT = Math.ceil(MAX_AVATAR_BYTES / 3) * 4 + 65536;
 const fail = (message: string, status = 400) => Object.assign(new Error(message), { status });
 const imagePath = /^\/api\/bots\/[a-z0-9][a-z0-9-]{0,62}\/avatar\/([a-f0-9]{64})\.(png|webp)$/;
@@ -34,13 +37,23 @@ export async function decodeAvatarImage(value: unknown) {
     const options: SharpOptions = { limitInputPixels: 40_000_000, failOn: 'warning', animated: false };
     const metadata = await sharp(bytes, options).metadata();
     if (metadata.format !== match[1] || !['png', 'jpeg', 'webp', 'gif'].includes(metadata.format)) throw Error('format');
-    // Up to MAX_FRAMES frames within the pixel limit stay animated. A longer, bigger or partly damaged
-    // animation saves its first frame, as every upload did before.
+    const frameHeight = metadata.pageHeight ?? metadata.height;
+    if (!metadata.width || !frameHeight) throw Error('dimensions');
+    const square = (max: number) => Math.min(max, metadata.width!, frameHeight);
+    // Up to MAX_FRAMES frames within the pixel limit stay animated. A longer, bigger, slow or partly
+    // damaged animation saves its first frame, as every upload did before.
     if ((metadata.pages ?? 1) > 1 && (metadata.pages ?? 1) <= MAX_FRAMES) {
-      const moving = await sharp(bytes, { ...options, animated: true }).resize(512, 512, { fit: 'cover', withoutEnlargement: true }).webp({ loop: 0 }).toBuffer().catch(() => null);
-      if (moving && moving.length <= MAX_AVATAR_BYTES) return moving;
+      const side = square(512);
+      const moving = await sharp(bytes, { ...options, animated: true })
+        .timeout({ seconds: ANIMATED_ENCODE_TIMEOUT_SECONDS })
+        .resize(side, side, { fit: 'cover' })
+        .webp({ loop: 0, effort: 1 })
+        .toBuffer()
+        .catch(() => null);
+      if (moving && moving.length <= MAX_ANIMATED_BYTES) return moving;
     }
-    return await sharp(bytes, options).rotate().resize(1024, 1024, { fit: 'cover', withoutEnlargement: true }).png().toBuffer();
+    const side = square(1024);
+    return await sharp(bytes, options).rotate().resize(side, side, { fit: 'cover' }).png().toBuffer();
   } catch { throw fail('That image could not be loaded'); }
 }
 export async function storeAvatarImage({ workspaceRoot, slug }: { workspaceRoot: string; slug: string }, bytes: Buffer) {

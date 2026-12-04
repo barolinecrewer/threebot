@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import sharp from 'sharp';
 import { randomBytes } from 'node:crypto';
-import { decodeAvatarImage, storeAvatarImage, avatarImagePatch, avatarImageFile, readAvatarImage, MAX_AVATAR_BYTES, MAX_FRAMES } from './avatar-images.mts';
+import { decodeAvatarImage, storeAvatarImage, avatarImagePatch, avatarImageFile, readAvatarImage, MAX_AVATAR_BYTES, MAX_ANIMATED_BYTES, MAX_FRAMES } from './avatar-images.mts';
 import { ensureBotFavicon } from './bot-avatar.mts';
 
 const dataUrl = (bytes: Buffer, type = 'png') => `data:image/${type};base64,${bytes.toString('base64')}`;
@@ -47,11 +47,52 @@ test('an animated GIF or WebP stays animated, square, with its first frame store
     assert.equal(still.format, 'png'); assert.equal(still.pages, undefined); assert.equal(still.width, 512); assert.equal(still.height, 512);
     assert.equal(await ensureBotFavicon({ ...bot, shape: 'blob', color: 'teal', avatarImage: url }), avatarImageFile(url)!.replace(/\.webp$/, '.png'), 'the favicon is the still');
   }
-  // Too many frames (cheap 1x1 ones here) falls back to the first frame as a static PNG instead of a long re-encode.
-  const tiny = await sharp({ create: { width: 1, height: 1, channels: 4, background: 'red' } }).png().toBuffer();
-  const long = await sharp(Array(MAX_FRAMES + 1).fill(tiny), { join: { animated: true } }).gif().toBuffer();
+  // Too many frames (alternating colours so GIF compression doesn't collapse them to one) falls back to a static PNG.
+  const red = await sharp({ create: { width: 1, height: 1, channels: 4, background: '#ff0000' } }).png().toBuffer();
+  const blue = await sharp({ create: { width: 1, height: 1, channels: 4, background: '#0000ff' } }).png().toBuffer();
+  const long = await sharp(Array.from({ length: MAX_FRAMES + 1 }, (_, i) => i % 2 ? blue : red), { join: { animated: true } }).gif().toBuffer();
+  assert.equal((await sharp(long, { animated: false }).metadata()).pages, MAX_FRAMES + 1, 'fixture really has over MAX_FRAMES frames');
   const fallback = await sharp(await decodeAvatarImage(dataUrl(long, 'gif'))).metadata();
   assert.equal(fallback.format, 'png'); assert.equal(fallback.pages, undefined);
+});
+
+test('small non-square GIFs (animated and static) are cropped square without enlarging', async t => {
+  const workspaceRoot = await mkdtemp(path.join(tmpdir(), 'bot-avatar-square-'));
+  t.after(() => rm(workspaceRoot, { recursive: true, force: true }));
+  const frame = (background: string) => sharp({ create: { width: 480, height: 270, channels: 4, background } }).png().toBuffer();
+  const animGif = await sharp([await frame('#ff0000'), await frame('#0000ff')], { join: { animated: true } }).gif().toBuffer();
+  const decodedAnim = await decodeAvatarImage(dataUrl(animGif, 'gif'));
+  const animMeta = await sharp(decodedAnim, { animated: true }).metadata();
+  assert.equal(animMeta.format, 'webp'); assert.equal(animMeta.pages, 2);
+  assert.equal(animMeta.width, 270); assert.equal(animMeta.pageHeight, 270);
+  const url = await storeAvatarImage({ slug: 'small', workspaceRoot }, decodedAnim);
+  const stillMeta = await sharp(await readFile(path.join(workspaceRoot, avatarImageFile(url)!.replace(/\.webp$/, '.png')))).metadata();
+  assert.equal(stillMeta.format, 'png'); assert.equal(stillMeta.width, 270); assert.equal(stillMeta.height, 270);
+
+  const staticGif = await sharp(await frame('#00ff00')).gif().toBuffer();
+  const staticMeta = await sharp(await decodeAvatarImage(dataUrl(staticGif, 'gif')), { animated: true }).metadata();
+  assert.equal(staticMeta.format, 'png'); assert.equal(staticMeta.pages, undefined);
+  assert.equal(staticMeta.width, 270); assert.equal(staticMeta.height, 270);
+});
+
+test('animations exceeding the animated output cap or total pixel limit fall back to a static PNG', async () => {
+  const noisyFrames = await Promise.all(Array.from({ length: 45 }, () => sharp(randomBytes(512 * 512 * 3), { raw: { width: 512, height: 512, channels: 3 } }).png({ compressionLevel: 0 }).toBuffer()));
+  const noisy = await sharp(noisyFrames, { join: { animated: true } }).webp({ loop: 0, effort: 0, quality: 90 }).toBuffer();
+  assert.ok(noisy.length > MAX_ANIMATED_BYTES && noisy.length <= MAX_AVATAR_BYTES);
+  assert.equal((await sharp(noisy, { animated: false }).metadata()).pages, 45);
+  const noisyFallback = await sharp(await decodeAvatarImage(dataUrl(noisy, 'webp')), { animated: true }).metadata();
+  assert.equal(noisyFallback.format, 'png'); assert.equal(noisyFallback.pages, undefined);
+  assert.equal(noisyFallback.width, 512); assert.equal(noisyFallback.height, 512);
+
+  const bigA = await sharp({ create: { width: 3000, height: 3000, channels: 3, background: '#ff0000' } }).png().toBuffer();
+  const bigB = await sharp({ create: { width: 3000, height: 3000, channels: 3, background: '#0000ff' } }).png().toBuffer();
+  const overPixels = await sharp([bigA, bigB, bigA, bigB, bigA], { join: { animated: true } }).webp({ loop: 0, effort: 0 }).toBuffer();
+  const overMeta = await sharp(overPixels, { animated: false }).metadata();
+  assert.equal(overMeta.pages, 5); assert.equal(overMeta.width, 3000); assert.equal(overMeta.height, 3000);
+  assert.ok(overMeta.width! * overMeta.height! < 40_000_000 && overMeta.width! * overMeta.height! * overMeta.pages! > 40_000_000);
+  const pixelFallback = await sharp(await decodeAvatarImage(dataUrl(overPixels, 'webp')), { animated: true }).metadata();
+  assert.equal(pixelFallback.format, 'png'); assert.equal(pixelFallback.pages, undefined);
+  assert.equal(pixelFallback.width, 1024); assert.equal(pixelFallback.height, 1024);
 });
 
 test('avatar image references stay within Bot data, survive reads, and become the project favicon', async t => {
@@ -74,7 +115,7 @@ test('avatar image references stay within Bot data, survive reads, and become th
   assert.equal(avatarImageFile('/etc/passwd'), null);
 });
 
-test('gateway upload persists through restart and archive, serves only PNG, and rejects invalid writes', { timeout: 60000 }, async t => {
+test('gateway upload persists through restart and archive, serves PNG and animated WebP, and rejects invalid writes', { timeout: 60000 }, async t => {
   const { createFixture } = await import('../scripts/fixture.mts');
   const fixture = await createFixture(); t.after(() => fixture.close());
   const original = (await fixture.request('/api/bots/alpha')).body;
