@@ -72,7 +72,8 @@ export function renderBotAvatar(bot: AvatarBot): string {
 
 export async function ensureBotFavicon(bot: AvatarBot & { workspaceRoot: string; avatarImage?: unknown }) {
   const picture = avatarImageFile(bot.avatarImage);
-  if (picture) return picture;
+  // An animated picture's still first frame, stored beside it.
+  if (picture) return picture.replace(/\.webp$/, ".png");
   const svg = renderBotAvatar(bot);
   const revision = createHash("sha256").update(svg).digest("hex").slice(0, 12);
   // T3 caches by faviconPath. Change the path when the appearance changes.

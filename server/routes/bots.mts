@@ -187,11 +187,11 @@ export function createBotRoutes({
     return send(res, 200, released, { "cache-control": "no-store" });
   });
 
-  router.get(/^\/api\/bots\/([a-z0-9][a-z0-9-]{0,62})\/avatar\/([a-f0-9]{64})\.png$/, async ({ res, path: p, match }) => {
+  router.get(/^\/api\/bots\/([a-z0-9][a-z0-9-]{0,62})\/avatar\/([a-f0-9]{64})\.(png|webp)$/, async ({ res, path: p, match }) => {
     const candidates = [await getBot(match![1]), ...await archivedBotIdentities(path.join(appDir, "trash"))].filter((b): b is NonNullable<typeof b> => b?.slug === match![1]);
     for (const bot of candidates) {
       try {
-        return send(res, 200, await readAvatarImage(bot as Parameters<typeof readAvatarImage>[0], p), { "content-type": "image/png", "content-security-policy": "default-src 'none'", "cache-control": "private, max-age=31536000, immutable" });
+        return send(res, 200, await readAvatarImage(bot as Parameters<typeof readAvatarImage>[0], p), { "content-type": `image/${match![3]}`, "content-security-policy": "default-src 'none'", "cache-control": "private, max-age=31536000, immutable" });
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
       }

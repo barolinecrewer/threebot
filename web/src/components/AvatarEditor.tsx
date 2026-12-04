@@ -242,7 +242,12 @@ export function AvatarEditor({ value, onChange, disabled = false, onPendingChang
       const scale = 1024 * crop.zoom / Math.min(crop.source.naturalWidth, crop.source.naturalHeight);
       const w = crop.source.naturalWidth * scale, h = crop.source.naturalHeight * scale;
       ctx.drawImage(crop.source, (1024 - w) / 2 + crop.x * 1024, (1024 - h) / 2 + crop.y * 1024, w, h);
-      onChange({ ...value, avatarImage: canvas.toDataURL("image/png") }); setCrop(null);
+      // An uncropped GIF or WebP goes up as it is, so an animated one stays animated (the server crops it square).
+      // The type comes from the bytes, not the file name: a ".gif" from a GIF site is often a WebP.
+      const data = crop.source.src.slice(crop.source.src.indexOf(",") + 1), head = atob(data.slice(0, 16));
+      const kind = head.startsWith("GIF8") ? "gif" : head.slice(8, 12) === "WEBP" ? "webp" : null;
+      const asIs = kind && crop.zoom === 1 && !crop.x && !crop.y ? `data:image/${kind};base64,${data}` : null;
+      onChange({ ...value, avatarImage: asIs ?? canvas.toDataURL("image/png") }); setCrop(null);
     } catch { setError("Could not export the avatar"); }
   };
   const reset = () => { version.current++; setLoading(false); setCrop(null); setError(""); onChange(resetAvatar()); };

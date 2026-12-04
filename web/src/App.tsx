@@ -76,7 +76,8 @@ export default function App() {
   const picture = useApp(s => s.selected ? s.bots[s.selected]?.avatarImage : null);
   useEffect(() => {
     const icon = document.querySelector<HTMLLinkElement>('link[rel="icon"]');
-    if (icon) icon.href = picture ?? "/favicon-32.png";
+    // An animated picture's first frame sits beside it as .png; a tab icon should not move.
+    if (icon) icon.href = picture?.replace(/\.webp$/, ".png") ?? "/favicon-32.png";
   }, [picture]);
   useTheme();
   useShortcuts();

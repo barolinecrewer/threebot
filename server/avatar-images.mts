@@ -5,16 +5,18 @@ import { constants } from 'node:fs';
 import path from 'node:path';
 
 export const MAX_AVATAR_BYTES = 25 * 1024 * 1024;
+/** Frames an animated avatar may keep: re-encoding time grows quickly with the frame count. */
+export const MAX_FRAMES = 300;
 export const AVATAR_BODY_LIMIT = Math.ceil(MAX_AVATAR_BYTES / 3) * 4 + 65536;
 const fail = (message: string, status = 400) => Object.assign(new Error(message), { status });
-const imagePath = /^\/api\/bots\/[a-z0-9][a-z0-9-]{0,62}\/avatar\/([a-f0-9]{64})\.png$/;
+const imagePath = /^\/api\/bots\/[a-z0-9][a-z0-9-]{0,62}\/avatar\/([a-f0-9]{64})\.(png|webp)$/;
 export function avatarImageFile(image: unknown) {
   const match = typeof image === 'string' && imagePath.exec(image);
-  return match ? `.bot/avatar-images/${match[1]}.png` : null;
+  return match ? `.bot/avatar-images/${match[1]}.${match[2]}` : null;
 }
 
-/** Decode the bytes, constrain decoded pixels, and re-encode a static PNG.
- * No user metadata, SVG, animation, filename, or executable payload is served. */
+/** Decode the bytes, constrain decoded pixels, and re-encode: an animated GIF or WebP as an animated
+ * WebP, anything else as a static PNG. No user metadata, SVG, filename, or executable payload is served. */
 export async function decodeAvatarImage(value: unknown) {
   if (typeof value !== 'string') throw fail('That image could not be loaded');
   const match = /^data:image\/(png|jpeg|webp|gif);base64,([A-Za-z0-9+/]+={0,2})$/.exec(value);
@@ -32,15 +34,25 @@ export async function decodeAvatarImage(value: unknown) {
     const options: SharpOptions = { limitInputPixels: 40_000_000, failOn: 'warning', animated: false };
     const metadata = await sharp(bytes, options).metadata();
     if (metadata.format !== match[1] || !['png', 'jpeg', 'webp', 'gif'].includes(metadata.format)) throw Error('format');
+    // Up to MAX_FRAMES frames within the pixel limit stay animated. A longer, bigger or partly damaged
+    // animation saves its first frame, as every upload did before.
+    if ((metadata.pages ?? 1) > 1 && (metadata.pages ?? 1) <= MAX_FRAMES) {
+      const moving = await sharp(bytes, { ...options, animated: true }).resize(512, 512, { fit: 'cover', withoutEnlargement: true }).webp({ loop: 0 }).toBuffer().catch(() => null);
+      if (moving && moving.length <= MAX_AVATAR_BYTES) return moving;
+    }
     return await sharp(bytes, options).rotate().resize(1024, 1024, { fit: 'cover', withoutEnlargement: true }).png().toBuffer();
   } catch { throw fail('That image could not be loaded'); }
 }
 export async function storeAvatarImage({ workspaceRoot, slug }: { workspaceRoot: string; slug: string }, bytes: Buffer) {
   const revision = createHash('sha256').update(bytes).digest('hex');
-  const file = path.join(workspaceRoot, '.bot/avatar-images', revision + '.png');
-  await mkdir(path.dirname(file), { recursive: true });
-  await writeFile(file, bytes, { flag: 'wx', mode: 0o600 }).catch(error => { if (error.code !== 'EEXIST') throw error; });
-  return `/api/bots/${slug}/avatar/${revision}.png`;
+  const ext = bytes.toString('ascii', 0, 4) === 'RIFF' ? 'webp' : 'png';
+  const dir = path.join(workspaceRoot, '.bot/avatar-images');
+  await mkdir(dir, { recursive: true });
+  const save = (name: string, data: Buffer) => writeFile(path.join(dir, name), data, { flag: 'wx', mode: 0o600 }).catch(error => { if (error.code !== 'EEXIST') throw error; });
+  // An animated picture keeps its first frame beside it under the same name, for still and reduced-motion avatars.
+  if (ext === 'webp') await save(revision + '.png', await sharp(bytes).png().toBuffer());
+  await save(`${revision}.${ext}`, bytes);
+  return `/api/bots/${slug}/avatar/${revision}.${ext}`;
 }
 export async function readAvatarImage(bot: { workspaceRoot: string }, image: unknown) {
   const relative = avatarImageFile(image);
