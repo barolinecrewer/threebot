@@ -213,7 +213,7 @@ export function Chat({ bot, threadId = bot.mainThreadId, onBack, embedded = fals
           </IconButton>
         )}
         <button onClick={() => setDetailsOpen(!detailsOpen)} className="chat-title pointer-events-auto flex h-8 max-w-[55%] items-center gap-2 rounded-full border border-line bg-chat/80 pr-3.5 pl-1.5 backdrop-blur hover:bg-hover" title="View conversation details">
-          <ActivityAvatar threadId={threadId} status={status} shape={identity.shape} color={identity.color} picture={identity.avatarImage} petdex={identity.avatarPetdex} size={onBack ? 26 : 24} />
+          <ActivityAvatar threadId={threadId} status={status} shape={identity.shape} color={identity.color} picture={identity.avatarImage} size={onBack ? 26 : 24} />
           <span className="chat-title-text min-w-0"><span className="chat-title-name flex min-w-0 items-center gap-1.5 text-[13.5px]"><span className="truncate">{identity.name}</span>{threadId && threadTarget(threadId).environmentId && <MachineBadge environmentId={threadTarget(threadId).environmentId!} />}</span>{statusText && <span className="chat-status block truncate text-[11px] text-muted">{statusText}</span>}</span>
         </button>
         <div className="pointer-events-auto absolute right-3 flex gap-1">
@@ -266,7 +266,7 @@ export function Chat({ bot, threadId = bot.mainThreadId, onBack, embedded = fals
           {threadId && <ForceStop threadId={threadId} items={items} readOnly={archived} />}
           {working && (
             <div className="fade-up flex items-center gap-2 py-2 pl-1 text-[13px]">
-              <ActivityAvatar threadId={threadId} status="working" shape={identity.shape} color={identity.color} picture={identity.avatarImage} petdex={identity.avatarPetdex} size={20} />
+              <ActivityAvatar threadId={threadId} status="working" shape={identity.shape} color={identity.color} picture={identity.avatarImage} size={20} />
               <span className="shimmer-text">{phrase}</span>
             </div>
           )}
@@ -352,7 +352,7 @@ function EntryView({ entry, prev, bot, threadId, onOpenFile, onReply, onCite, ac
       return (
         <div className="fade-up mt-1">
           <div className="chat-peer flex items-end gap-2">
-            {entry.fromBot ? <Avatar shape={entry.fromBot.shape} color={entry.fromBot.color} picture={entry.fromBot.avatarImage} petdex={entry.fromBot.avatarPetdex} size={22} /> : <span className="size-[22px]" />}
+            {entry.fromBot ? <Avatar shape={entry.fromBot.shape} color={entry.fromBot.color} picture={entry.fromBot.avatarImage} size={22} /> : <span className="size-[22px]" />}
             <div className="md bubble rounded-[18px] bg-bubble-bot px-3.5 py-[7px] text-[14px] leading-[22px]">
               <MessageImages><MessageContent text={entry.text} /></MessageImages>
             </div>
@@ -456,7 +456,7 @@ function MessageLink({ href, children }: { href?: string; children?: React.React
     const owner = thread && Object.values(bots).find((b) => b.projectId === thread.projectId);
     if (thread && owner) {
       const identity = threadIdentity(owner, thread.id, threads);
-      return <button className="bot-mention inline-flex items-center gap-1 align-baseline font-medium hover:underline" style={{ color: botTextColor(owner.color) }} onClick={() => selectThread(owner, thread.id)}><Avatar shape={identity.shape} color={identity.color} picture={identity.avatarImage} petdex={identity.avatarPetdex} size={14} />{identity.name}</button>;
+      return <button className="bot-mention inline-flex items-center gap-1 align-baseline font-medium hover:underline" style={{ color: botTextColor(owner.color) }} onClick={() => selectThread(owner, thread.id)}><Avatar shape={identity.shape} color={identity.color} picture={identity.avatarImage} size={14} />{identity.name}</button>;
     }
     // A thread on another machine opens in the app, beside the Bot that posted the link.
     const host = selectedBot && reference.environmentId ? selectedBot : null;

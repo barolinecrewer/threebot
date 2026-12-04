@@ -8,7 +8,6 @@ export type MentionBot = {
   shape?: string;
   color?: string;
   avatarImage?: string | null;
-  avatarPetdex?: string | null;
 };
 
 export type MentionQuery = {

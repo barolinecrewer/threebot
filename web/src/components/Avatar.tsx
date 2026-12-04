@@ -8,14 +8,12 @@ import { isObjectShape, objectDefinition, safeDefinition } from "../lib/objectAv
 import { useApp } from "../store";
 import { botColor, type AvatarState } from "../lib/character";
 import type { AvatarMaterialName } from "../../../shared/avatar-material.mts";
-import { PetdexAvatar } from "./PetdexAvatar";
-import "./petdex-avatar.css";
 
 export { SHAPE_NAMES, COLORS, COLOR_NAMES, botColor } from "../lib/character";
 export type { AppAvatarState, AvatarState } from "../lib/character";
 
-export function useObjectDefinition({ shape = "sphere", picture, petdex, definition }: { shape?: string; picture?: string | null; petdex?: string | null; definition?: unknown }, enabled = true) {
-  return useApp((s) => enabled && !picture && !petdex && isObjectShape(shape) ? safeDefinition(definition) ?? objectDefinition(shape, Object.values(s.bots)) ?? objectDefinition(shape, Object.values(s.historicalBots)) : null);
+export function useObjectDefinition({ shape = "sphere", picture, definition }: { shape?: string; picture?: string | null; definition?: unknown }, enabled = true) {
+  return useApp((s) => enabled && !picture && isObjectShape(shape) ? safeDefinition(definition) ?? objectDefinition(shape, Object.values(s.bots)) ?? objectDefinition(shape, Object.values(s.historicalBots)) : null);
 }
 
 export function Avatar({
@@ -27,7 +25,6 @@ export function Avatar({
   role,
   className,
   picture,
-  petdex,
   definition,
   still = false,
 }: {
@@ -39,12 +36,11 @@ export function Avatar({
   role?: BotRole | null;
   className?: string;
   picture?: string | null;
-  petdex?: string | null;
   /** A look that isn't saved on a Bot yet, such as an import being previewed. */
   definition?: unknown;
   still?: boolean;
 }) {
-  const object = useObjectDefinition({ shape, picture, petdex, definition });
+  const object = useObjectDefinition({ shape, picture, definition });
   const svg = useRef<SVGSVGElement>(null);
   const player = useRef<AvatarPlayer | null>(null);
   // An object nobody can resolve, such as one a Bot wrote badly, falls back to the ball.
@@ -61,7 +57,7 @@ export function Avatar({
       p.destroy();
       player.current = null;
     };
-  }, [picture, petdex, !object]);
+  }, [picture, !object]);
 
   useLayoutEffect(() => {
     player.current?.update({ shape: engineShape, fill: botColor(color), size, state });
@@ -69,7 +65,7 @@ export function Avatar({
 
   return (
     <span className={clsx("relative inline-block shrink-0", className)} style={{ width: size, height: size }} data-avatar-state={state}>
-      {petdex ? <PetdexAvatar sheet={petdex} picture={picture} state={state} size={size} still={still} /> : picture ? <img src={picture} width={size} height={size} alt="" className="size-full rounded-full object-cover" /> : object ? <ObjectAvatar key={object.id} definition={object} color={color} size={size} state={state} material={material} still={still} /> : <svg ref={svg} width={size} height={size} className="overflow-visible" aria-hidden="true" />}
+      {picture ? <img src={picture} width={size} height={size} alt="" className="size-full rounded-full object-cover" /> : object ? <ObjectAvatar key={object.id} definition={object} color={color} size={size} state={state} material={material} still={still} /> : <svg ref={svg} width={size} height={size} className="overflow-visible" aria-hidden="true" />}
       {role && (
         <span
           role="img"
@@ -85,7 +81,7 @@ export function Avatar({
   );
 }
 
-export function GroupAvatar({ members, size = 32 }: { members: { slug?: string; shape: string; color: string; avatarImage?: string | null; avatarPetdex?: string | null }[]; size?: number }) {
+export function GroupAvatar({ members, size = 32 }: { members: { slug?: string; shape: string; color: string; avatarImage?: string | null }[]; size?: number }) {
   const visible = members.slice(0, 3);
   const count = members.length - visible.length;
   // Two members read best side by side; three form a triangle; a bigger room keeps the triangle
@@ -100,11 +96,11 @@ export function GroupAvatar({ members, size = 32 }: { members: { slug?: string; 
     <span className="relative inline-block shrink-0" style={{ width: size, height: size }} aria-hidden="true">
       {one ? (
         <span className="absolute" style={{ left: size * 0.1, top: size * 0.1 }}>
-          <Avatar shape={visible[0].shape} color={visible[0].color} picture={visible[0].avatarImage} petdex={visible[0].avatarPetdex} size={size * 0.8} />
+          <Avatar shape={visible[0].shape} color={visible[0].color} picture={visible[0].avatarImage} size={size * 0.8} />
         </span>
       ) : visible.map((member, index) => (
         <span key={member.slug ?? index} className="absolute" style={spots[index]}>
-          <Avatar shape={member.shape} color={member.color} picture={member.avatarImage} petdex={member.avatarPetdex} size={spot} />
+          <Avatar shape={member.shape} color={member.color} picture={member.avatarImage} size={spot} />
         </span>
       ))}
       {count > 0 && (
