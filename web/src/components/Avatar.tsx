@@ -2,7 +2,7 @@ import { useLayoutEffect, useRef } from "react";
 import clsx from "clsx";
 import { WandSparkles } from "lucide-react";
 import type { BotRole } from "../lib/botRoles";
-import { AvatarPlayer } from "./avatarPlayer";
+import { AvatarPlayer, STILL_BELOW } from "./avatarPlayer";
 import { ObjectAvatar } from "./ObjectAvatar";
 import { isObjectShape, objectDefinition, safeDefinition } from "../lib/objectAvatars";
 import { useApp } from "../store";
@@ -49,6 +49,9 @@ export function Avatar({
   const latest = useRef(props);
   latest.current = props;
 
+  // An animated picture (.webp) has its first frame stored beside it as .png: small, still and reduced-motion avatars show that.
+  const stillPicture = picture?.endsWith(".webp") ? picture.slice(0, -5) + ".png" : null;
+
   useLayoutEffect(() => {
     if (!svg.current || object) return;
     const p = new AvatarPlayer(svg.current, latest.current);
@@ -65,7 +68,7 @@ export function Avatar({
 
   return (
     <span className={clsx("relative inline-block shrink-0", className)} style={{ width: size, height: size }} data-avatar-state={state}>
-      {picture ? <img src={picture} width={size} height={size} alt="" className="size-full rounded-full object-cover" /> : object ? <ObjectAvatar key={object.id} definition={object} color={color} size={size} state={state} material={material} still={still} /> : <svg ref={svg} width={size} height={size} className="overflow-visible" aria-hidden="true" />}
+      {picture ? <picture className="contents">{stillPicture && <source media="(prefers-reduced-motion: reduce)" srcSet={stillPicture} />}<img src={stillPicture && (still || size < STILL_BELOW) ? stillPicture : picture} width={size} height={size} alt="" className="size-full rounded-full object-cover" /></picture> : object ? <ObjectAvatar key={object.id} definition={object} color={color} size={size} state={state} material={material} still={still} /> : <svg ref={svg} width={size} height={size} className="overflow-visible" aria-hidden="true" />}
       {role && (
         <span
           role="img"

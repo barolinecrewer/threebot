@@ -104,3 +104,19 @@ test("a picture that can't be read shows the drawn face for now, and the picture
   assert.ok(!back.png.equals(missing.png));
   await rm(workspaceRoot, { recursive: true, force: true });
 });
+
+test("botFace reads the .png still beside an animated .webp avatar instead of decoding the animation", async t => {
+  const workspaceRoot = await mkdtemp(path.join(tmpdir(), "threebot-icons-still-"));
+  t.after(() => rm(workspaceRoot, { recursive: true, force: true }));
+  const hash = "e".repeat(64);
+  const dir = path.join(workspaceRoot, ".bot/avatar-images");
+  await mkdir(dir, { recursive: true });
+  await writeFile(path.join(dir, `${hash}.png`), await sharp({ create: { width: 64, height: 64, channels: 4, background: "#00aa88" } }).png().toBuffer());
+  await writeFile(path.join(dir, `${hash}.webp`), Buffer.from("not-a-webp"));
+  const face = await botFace({ slug: "anim", workspaceRoot, shape: "sphere", color: "teal", avatarImage: `/api/bots/anim/avatar/${hash}.webp` });
+  assert.equal(face.fallback, false);
+  const meta = await sharp(face.png).metadata();
+  assert.equal(meta.format, "png");
+  assert.equal(meta.width, 192);
+  assert.equal(meta.height, 192);
+});

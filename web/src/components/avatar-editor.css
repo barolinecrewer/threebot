@@ -225,7 +225,7 @@
   .avatar-editor-actions { display: flex; align-items: center; gap: 6px; margin-left: auto; }
   .avatar-editor-sheet .avatar-editor-preview { grid-area: preview; align-self: center; padding: 0 0 8px; }
   .avatar-editor-sheet .avatar-editor-preview > span { width: 168px !important; height: 168px !important; }
-  .avatar-editor-sheet .avatar-editor-preview > span > svg, .avatar-editor-sheet .avatar-editor-preview > span > img { width: 100% !important; height: 100% !important; }
+  .avatar-editor-sheet .avatar-editor-preview > span > svg, .avatar-editor-sheet .avatar-editor-preview > span img { width: 100% !important; height: 100% !important; }
   .avatar-editor-sheet .avatar-editor-body { grid-area: body; min-width: 0; padding-right: 8px; }
   .avatar-editor-sheet .avatar-editor > .avatar-editor-error { grid-area: error; padding: 8px 2px 0; }
   .avatar-editor-sheet .avatar-tabs button { padding: 6px 14px; font-size: 14px; }
